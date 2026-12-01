@@ -1,17 +1,29 @@
 /**
  * @file useSicakSatisTeklifActionMenu.tsx
- * @description Sıcak Satış & Pazarlık (Teklif) Ekranı ActionMenu ve dinamik başlık aksiyonları hook'u.
+ * @description Sıcak Satış & Pazarlık (Teklif) Sihirbazı ActionMenu ve bağlamsal aksiyonları hook'u.
  *
  * Sorumluluklar:
- * - Aktif başlık sekmesine göre (Genel/Not vs Teslimat/Fatura Adresi) ActionMenu tetikleyicisini dinamik olarak yönetmek:
- *   - Teslimat (2) veya Fatura (3) sekmesinde: Bölünmüş buton olarak `[ 📍 Adres Seçimi | ⋮ ]` rozetini ve adres seçim menüsünü sunmak.
- *   - Genel (1) veya Not (4) sekmesinde: Varsayılan Kaydet / Para Birimi rozetini korumak.
- * - Sağ üst ActionMenu içerisine Kampanya Analizi ve Aktif Seçeneği Kopyalama (Klonlama) aksiyonlarını bağlamak.
+ * - BaseWizardPage sağ üst ActionMenu içerisine:
+ *   - Teklif & Geçerlilik Bilgileri aç/kapat
+ *   - Kampanyalar ve Fırsatlar (uygulanabilir sayı ile)
+ *   - Seçenekleri Karşılaştır (2+ seçenek varken)
+ *   - Aktif Seçeneği Kopyala (Klonla)
+ *   - Teklifi Yazdır / PDF Önizle (canlı sepet verisiyle)
+ *   - 2. Adımda Cari Kayıtlı Adreslerinden Seç & Merkezi Adres Rehberinden Seç
+ *   aksiyonlarını bağlamak.
  * - Cari Kayıtlı Adresleri (`CariAdresSecici`) ve Merkezi Adres Rehberi (`AdresSeciciModal`) modallarını render etmek.
  */
 
 import React, { useState, useMemo, useCallback } from 'react';
-import { MapPin, Building2, Sparkles, Copy } from 'lucide-react';
+import {
+    MapPin,
+    Building2,
+    Sparkles,
+    Copy,
+    Printer,
+    Columns2,
+    SlidersHorizontal
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-hot-toast';
 import {
@@ -20,109 +32,128 @@ import {
     AdresSeciciModal,
     type AdresSeciciFormResult,
     ModulTanitimModal,
-    useModulGate
+    useModulGate,
+    type ActionMenuItem
 } from '@akalin/ui';
-import type { SicakSatisTeklifFormData } from '../defaults/sicakSatisTeklifDefaultValue';
+import {
+    createEmptyAdresValue,
+    type SicakSatisTeklifFormData
+} from '../defaults/sicakSatisTeklifDefaultValue';
 
 export interface UseSicakSatisTeklifActionMenuProps {
-    activeHeaderTab: string | number; // 1: Genel, 2: Teslimat/Sevk, 3: Fatura, 4: Not
+    activeStepIndex: number;
     formData: SicakSatisTeklifFormData;
-    onAddressChange: (field: string, value: any) => void;
-    onCloneActiveOption: () => void;
-    onOpenCampaignModal: () => void;
+    optionCount: number;
+    hasCartItems: boolean;
     applicableCampaignCount: number;
+    onApplyAddressFromPicker: (
+        target: 'sevk' | 'fatura',
+        text: string,
+        meta?: { telefon?: string; unvan?: string; vergiDairesi?: string; vergiNo?: string; ilId?: number | null; ilceId?: number | null; ilAdi?: string | null; ilceAdi?: string | null }
+    ) => void;
+    onToggleDocumentMetaBar: () => void;
+    onOpenCampaignModal: () => void;
+    onCloneActiveOption: () => void;
+    onOpenCompareModal: () => void;
+    onOpenPrintPreview: () => void;
 }
 
 export const useSicakSatisTeklifActionMenu = ({
-    activeHeaderTab,
+    activeStepIndex,
     formData,
-    onAddressChange,
-    onCloneActiveOption,
+    optionCount,
+    hasCartItems,
+    applicableCampaignCount,
+    onApplyAddressFromPicker,
+    onToggleDocumentMetaBar,
     onOpenCampaignModal,
-    applicableCampaignCount
+    onCloneActiveOption,
+    onOpenCompareModal,
+    onOpenPrintPreview
 }: UseSicakSatisTeklifActionMenuProps) => {
     const { t } = useTranslation();
     const [isCariAdresModalOpen, setIsCariAdresModalOpen] = useState(false);
     const [isAdresRehberiOpen, setIsAdresRehberiOpen] = useState(false);
+    const [addressTarget, setAddressTarget] = useState<'sevk' | 'fatura'>('sevk');
     const { requireModule, isModalOpen: isPromoOpen, closeModal: closePromo } = useModulGate('MOD_ADRES');
 
-    const isAddressTab = activeHeaderTab === 2 || activeHeaderTab === 3;
-    const addressTabType: 'nakliye' | 'fatura' | null =
-        activeHeaderTab === 2 ? 'nakliye' : activeHeaderTab === 3 ? 'fatura' : null;
+    const openCariAdresModal = useCallback(
+        (target: 'sevk' | 'fatura' = 'sevk') => {
+            if (!formData?.cariId) {
+                toast.error(t('CariAdresSecici_cariSeciniz', 'Lütfen önce bir cari seçiniz.'), { icon: '⚠️' });
+                return;
+            }
+            setAddressTarget(target);
+            setIsCariAdresModalOpen(true);
+        },
+        [formData?.cariId, t]
+    );
 
-    const openCariAdresModal = useCallback(() => {
-        if (!formData?.cariId) {
-            toast.error(t('CariAdresSecici_cariSeciniz', 'Lütfen önce bir cari seçiniz.'), { icon: '⚠️' });
-            return;
-        }
-        setIsCariAdresModalOpen(true);
-    }, [formData?.cariId, t]);
-
-    const openMerkeziAdresModal = useCallback(() => {
-        requireModule(() => {
-            setIsAdresRehberiOpen(true);
-        });
-    }, [requireModule]);
+    const openMerkeziAdresModal = useCallback(
+        (target: 'sevk' | 'fatura' = 'sevk') => {
+            setAddressTarget(target);
+            requireModule(() => {
+                setIsAdresRehberiOpen(true);
+            });
+        },
+        [requireModule]
+    );
 
     const handleCariAdresSelect = useCallback(
         (adres: CariAdresItem) => {
             const fullText = adres.acikAdres || adres.formattedAdres || adres.baslik || '';
-            if (addressTabType === 'nakliye') {
-                onAddressChange('sevkAdresMetni', fullText);
-            } else if (addressTabType === 'fatura') {
-                onAddressChange('faturaAdresMetni', fullText);
-                if (adres.unvan) onAddressChange('faturaUnvan', adres.unvan);
-                if (adres.vergiDairesi) onAddressChange('vergiDairesi', adres.vergiDairesi);
-                if (adres.vergiNo) onAddressChange('vergiNo', adres.vergiNo);
-            }
+            onApplyAddressFromPicker(addressTarget, fullText, {
+                telefon: adres.telefon,
+                unvan: adres.unvan,
+                vergiDairesi: adres.vergiDairesi,
+                vergiNo: adres.vergiNo,
+                ilId: (adres as any).ilId ?? null,
+                ilceId: (adres as any).ilceId ?? null,
+                ilAdi: (adres as any).ilAdi ?? null,
+                ilceAdi: (adres as any).ilceAdi ?? null
+            });
             setIsCariAdresModalOpen(false);
             toast.success(t('siparis_adres_aktarildi', 'Adres başarıyla aktarıldı.'));
         },
-        [addressTabType, onAddressChange, t]
+        [addressTarget, onApplyAddressFromPicker, t]
     );
 
     const handleRehberAdresSelect = useCallback(
         (adres: AdresSeciciFormResult) => {
             const fullText = adres.formattedAdres || '';
-            if (addressTabType === 'nakliye') {
-                onAddressChange('sevkAdresMetni', fullText);
-            } else if (addressTabType === 'fatura') {
-                onAddressChange('faturaAdresMetni', fullText);
-            }
+            onApplyAddressFromPicker(addressTarget, fullText, {
+                ilId: (adres as any).adresIlId ?? (adres as any).ilId ?? null,
+                ilceId: (adres as any).adresIlceId ?? (adres as any).ilceId ?? null,
+                ilAdi: (adres as any).ilAdi ?? null,
+                ilceAdi: (adres as any).ilceAdi ?? null
+            });
             setIsAdresRehberiOpen(false);
             toast.success(t('siparis_rehber_adres_aktarildi', 'Adres rehberden aktarıldı.'));
         },
-        [addressTabType, onAddressChange, t]
+        [addressTarget, onApplyAddressFromPicker, t]
     );
 
-    const actionMenuTrigger = useMemo(() => {
-        if (!isAddressTab) return undefined;
-        return (
-            <span className="action-menu-address-badge" title={t('auto_adres_secimi', 'Adres Seçimi')}>
-                <MapPin size={13} className="shrink-0" />
-                <span>{t('auto_adres_secimi', 'Adres Seçimi')}</span>
-            </span>
-        );
-    }, [isAddressTab, t]);
-
-    const actionMenuDropdownHeader = useMemo(() => {
-        if (!isAddressTab) return undefined;
-        return (
-            <div className="action-menu-address-dropdown-header">
-                <div className="flex items-center gap-6 text-xs font-semibold text-secondary">
-                    <MapPin size={14} className="text-primary" />
-                    <span>
-                        {addressTabType === 'nakliye'
-                            ? t('auto_nakliye_adresi_secimi', 'Nakliye / Teslimat Adresi')
-                            : t('auto_fatura_adresi_secimi', 'Fatura Adresi')}
-                    </span>
-                </div>
-            </div>
-        );
-    }, [isAddressTab, addressTabType, t]);
-
-    const extraDropdownActions = useMemo(() => {
-        const baseActions = [
+    const extraDropdownActions = useMemo<ActionMenuItem[]>(() => {
+        const items: ActionMenuItem[] = [
+            {
+                label: t('sicak_satis.menu_doc_settings', 'Teklif & Geçerlilik Bilgileri'),
+                icon: <SlidersHorizontal size={16} />,
+                onClick: onToggleDocumentMetaBar
+            },
+            {
+                label: t('sicak_satis.menu_print_preview', 'Teklifi Yazdır / PDF Önizle'),
+                icon: <Printer size={16} />,
+                onClick: onOpenPrintPreview,
+                disabled: !hasCartItems
+            },
+            {
+                label: t('sicak_satis.menu_compare_options', 'Seçenekleri Karşılaştır ({{count}})', {
+                    count: optionCount
+                }),
+                icon: <Columns2 size={16} />,
+                onClick: onOpenCompareModal,
+                hidden: optionCount < 2
+            },
             {
                 label:
                     applicableCampaignCount > 0
@@ -140,31 +171,30 @@ export const useSicakSatisTeklifActionMenu = ({
             }
         ];
 
-        if (!isAddressTab) {
-            return baseActions;
+        if (activeStepIndex === 1) {
+            items.push(
+                {
+                    label: t('auto_cari_nakliye_adresleri', 'Cari Nakliye Adreslerinden Seç'),
+                    icon: <MapPin size={16} />,
+                    onClick: () => openCariAdresModal('sevk')
+                },
+                {
+                    label: t('auto_merkezi_adres_rehberi', 'Merkezi Adres Rehberinden Seç'),
+                    icon: <Building2 size={16} />,
+                    onClick: () => openMerkeziAdresModal('sevk')
+                }
+            );
         }
 
-        const addressActions = [
-            {
-                label:
-                    addressTabType === 'nakliye'
-                        ? t('auto_cari_nakliye_adresleri', 'Cari Nakliye Adreslerinden Seç')
-                        : t('auto_cari_fatura_adresleri', 'Cari Fatura Adreslerinden Seç'),
-                icon: <MapPin size={16} />,
-                onClick: openCariAdresModal
-            },
-            {
-                label: t('auto_merkezi_adres_rehberi', 'Merkezi Adres Rehberinden Seç'),
-                icon: <Building2 size={16} />,
-                onClick: openMerkeziAdresModal
-            }
-        ];
-
-        return [...addressActions, ...baseActions];
+        return items;
     }, [
-        isAddressTab,
-        addressTabType,
+        activeStepIndex,
+        optionCount,
+        hasCartItems,
         applicableCampaignCount,
+        onToggleDocumentMetaBar,
+        onOpenPrintPreview,
+        onOpenCompareModal,
         onOpenCampaignModal,
         onCloneActiveOption,
         openCariAdresModal,
@@ -180,7 +210,7 @@ export const useSicakSatisTeklifActionMenu = ({
                         isOpen={isCariAdresModalOpen}
                         onClose={() => setIsCariAdresModalOpen(false)}
                         cariId={formData?.cariId}
-                        adresTipi={addressTabType === 'nakliye' ? 2 : 1}
+                        adresTipi={addressTarget === 'sevk' ? 2 : 1}
                         onSelect={handleCariAdresSelect}
                     />
                 )}
@@ -202,7 +232,7 @@ export const useSicakSatisTeklifActionMenu = ({
             isCariAdresModalOpen,
             isAdresRehberiOpen,
             formData?.cariId,
-            addressTabType,
+            addressTarget,
             handleCariAdresSelect,
             handleRehberAdresSelect,
             isPromoOpen,
@@ -211,11 +241,11 @@ export const useSicakSatisTeklifActionMenu = ({
     );
 
     return {
-        actionMenuTrigger,
-        actionMenuDropdownHeader,
-        onActionMenuTriggerClick: isAddressTab ? openCariAdresModal : undefined,
         extraDropdownActions,
-        renderAddressModals
+        openCariAdresModal,
+        openMerkeziAdresModal,
+        renderAddressModals,
+        createEmptyAdresValue
     };
 };
 

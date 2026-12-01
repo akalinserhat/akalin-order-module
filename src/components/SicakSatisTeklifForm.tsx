@@ -2,30 +2,36 @@
  * Webakus ERP - Sıcak Satış & Pazarlık (Teklif) Sihirbazı Bileşeni (SicakSatisTeklifForm.tsx)
  *
  * Başlıca Sorumlulukları:
- * - BaseWizardPage yapısını kullanarak 3 aşamalı profesyonel sıcak satış akışı sunmak:
- *   1. Aşama: Teklif & Geçerlilik Bilgileri (Tarih, opsiyon / geçerlilik süresi, teklif no, para birimi, genel notlar)
- *   2. Aşama: Ürün Seçimi & Teklif Sepeti (Alternatif teklif seçenekleri, barkod/arama, paket yükleme, pazarlık & taksit simülatörü, kârlılık barı)
- *   3. Aşama: Tüketici Bilgileri & Onay (Müşteri/Cari seçimi, teslimat/sevk ve fatura adresleri, sepet ve ödeme özeti)
- * - Adımlar arası ileri gitmeden önce ilgili adımın doğrulama kontrollerini (onValidate) işletmek
- * - Teklif kaydetme ve tek tıkla doğrudan "Alınan Sipariş"e dönüştürme aksiyonlarını yönetmek
+ * - Geliştirilmiş BaseWizardPage (stickyFooter, allowFreeNavigation, stepBanner, footerSummary,
+ *   footerExtraActions, düzenleme modunda Tab görünümü) ile 2 adımlı yüksek hızlı sıcak satış deneyimi sunmak:
+ *   1. Adım: Ürünler, Pazarlık & Ödeme (2 sütunlu kokpit: sol tarafta alternatif seçenekler, canlı arama/kamera barkod,
+ *            sepet; sağda sabit POS/taksit simülatörü, kampanya ve düz hesap pazarlık paneli)
+ *   2. Adım: Müşteri, Teslimat & Onay (Kayıtlı cari + Hızlı Yeni Müşteri modalı + misafir teklif esnekliği,
+ *            AdresInput, "Fatura teslimatla aynı" anahtarı, seçenek özeti ve Yazdır/PDF önizleme)
+ * - Stepper altında kompakt açılır/kapanır Teklif & Geçerlilik Bilgisi şeridi (DateRangeInput + ParaBirimiSelector)
+ * - Sabit footer üzerinde kamuflajlı Kârlılık & Canlı Özet Barı + son adımda "Kaydet" ve "Siparişe Dönüştür" aksiyonları
  */
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
-import { ShoppingCart } from 'lucide-react';
+import { ShoppingCart, UserCheck, CheckCircle2 } from 'lucide-react';
 import {
     BaseWizardPage,
     WizardStep,
+    BaseButton,
     UrunSeciciModal,
-    BasePopup,
-    CariAdresSecici,
-    type CariAdresItem
+    BasePopup
 } from '@akalin/ui';
 import { CariSeciciList as CariSeciciModal } from '@akalin/customer_module';
 import { getCurrencySymbol } from '../utils/currencyUtils';
 import { useHeaderCollapsible } from '../hooks/useHeaderCollapsible';
+import {
+    useSicakSatisTeklifAutoFocus,
+    focusSicakSatisCariField
+} from '../hooks/useSicakSatisTeklifAutoFocus';
+import { useSicakSatisTeklifActionMenu } from '../hooks/useSicakSatisTeklifActionMenu';
 
 import { satisBelgeleriService } from '../services/SatisBelgeleriService';
 import { SicakSatisBaglamDto, SicakSatisUrunMaliyetDto } from '../dtos/SatisBelgeleriDto';
@@ -34,19 +40,24 @@ import {
     SicakSatisTeklifSecenegiState,
     SicakSatisSepetKalemi,
     getSicakSatisTeklifDefaultValues,
-    createEmptyTeklifSecenegi
+    createEmptyTeklifSecenegi,
+    createEmptyAdresValue,
+    formatAdresValueToText
 } from '../defaults/sicakSatisTeklifDefaultValue';
 import {
     validateSicakSatisTeklifStep1,
-    validateSicakSatisTeklifStep2,
-    validateSicakSatisTeklifStep3,
+    validateSicakSatisTeklifStep2ForQuote,
     validateSicakSatisTeklifForm,
-    validateSicakSatisTeklifField
+    validateHedefNetTutar
 } from '../validators/sicakSatisTeklifValidation';
 
-import SicakSatisTeklifBilgiStep from './SicakSatisTeklifBilgiStep';
+import SicakSatisBelgeBanner from './SicakSatisBelgeBanner';
 import SicakSatisUrunSecimStep from './SicakSatisUrunSecimStep';
 import SicakSatisTuketiciStep from './SicakSatisTuketiciStep';
+import SicakSatisKarlilikBar from './SicakSatisKarlilikBar';
+import SicakSatisSecenekKarsilastirmaModal from './SicakSatisSecenekKarsilastirmaModal';
+import SicakSatisTeklifYazdirModal from './SicakSatisTeklifYazdirModal';
+import SicakSatisHizliCariModal from './SicakSatisHizliCariModal';
 import SiparisKampanyaAnalizModal from './SiparisKampanyaAnalizModal';
 
 import {
@@ -75,9 +86,13 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
     defaultHeaderCollapsed = false
 }) => {
     const { t } = useTranslation();
+    const isEditMode = Boolean(initialData?.id);
 
-    // Üst başlık alanının gizlenebilme özelliğini yönet (Sıcak Satış sayfasında varsayılan olarak açık)
+    // Üst başlık alanının gizlenebilme özelliğini yönet
     useHeaderCollapsible(headerCollapsible, defaultHeaderCollapsed);
+
+    const [activeStepIndex, setActiveStepIndex] = useState<number>(0);
+    const [isDocMetaExpanded, setIsDocMetaExpanded] = useState<boolean>(false);
 
     const [loading, setLoading] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
@@ -106,21 +121,19 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
     );
     const [errors, setErrors] = useState<Record<string, string>>({});
 
-    // Hızlı Barkod / Kod Arama
+    // Hızlı Barkod / Canlı Ürün Arama
     const [quickSearchText, setQuickSearchText] = useState('');
     const [isSearchingProduct, setIsSearchingProduct] = useState(false);
-    const quickInputRef = useRef<HTMLInputElement | null>(null);
 
     // Modallar
     const [cariModalOpen, setCariModalOpen] = useState(false);
+    const [quickCariModalOpen, setQuickCariModalOpen] = useState(false);
     const [urunModalOpen, setUrunModalOpen] = useState(false);
     const [paketModalOpen, setPaketModalOpen] = useState(false);
     const [paketListesi, setPaketListesi] = useState<IPaketVeSetListItem[]>([]);
     const [isPaketLoading, setIsPaketLoading] = useState(false);
-
-    // Adres Seçici Modal
-    const [cariAdresModalOpen, setCariAdresModalOpen] = useState(false);
-    const [targetAddressField, setTargetAddressField] = useState<'sevkAdresMetni' | 'faturaAdresMetni'>('sevkAdresMetni');
+    const [compareModalOpen, setCompareModalOpen] = useState(false);
+    const [printModalOpen, setPrintModalOpen] = useState(false);
 
     // Kampanya Analizi State
     const [kampanyaModalOpen, setKampanyaModalOpen] = useState(false);
@@ -128,10 +141,17 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
 
     // Aktif Teklif Seçeneği
     const activeSecenek = useMemo(() => {
-        return secenekler.find(s => s.id === activeSecenekId) || secenekler[0];
+        return secenekler.find((s) => s.id === activeSecenekId) || secenekler[0];
     }, [secenekler, activeSecenekId]);
 
     const currencySymbol = useMemo(() => getCurrencySymbol(formData.paraBirimi), [formData.paraBirimi]);
+
+    // Adım bazlı otomatik odaklanma
+    useSicakSatisTeklifAutoFocus({
+        activeStepIndex,
+        activeOptionTabId: activeSecenek?.id,
+        hasSelectedCari: Boolean(formData.cariId)
+    });
 
     // 1. Sıcak Satış Bağlamını Yükle
     useEffect(() => {
@@ -142,11 +162,10 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                 if (!mounted || !res) return;
                 setBaglam(res);
 
-                // Yeni kayıt ise ve POS cihazı varsa ilk seçeneğin varsayılan POS cihazını bağla
                 if (!initialData?.id && res.posCihazlari && res.posCihazlari.length > 0) {
                     const defaultPos = res.posCihazlari[0];
                     const defaultTaksit = defaultPos.taksitler?.[0];
-                    setSecenekler(prev =>
+                    setSecenekler((prev) =>
                         prev.map((sec, idx) =>
                             idx === 0 && !sec.secilenPosCihazId
                                 ? {
@@ -155,7 +174,9 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                                       secilenPosCihazAdi: defaultPos.posCihazAdi,
                                       secilenTaksitSayisi: defaultTaksit?.taksitSayisi || 1,
                                       musteriVadeFarkiOrani: defaultTaksit?.musteriVadeFarkiOrani || 0,
-                                      bankaKesintiOrani: defaultTaksit?.bankaKesintiOrani || 0
+                                      bankaKesintiOrani: defaultTaksit?.bankaKesintiOrani || 0,
+                                      vadeFarkiniMusteriyeYansit:
+                                          Number(defaultTaksit?.musteriVadeFarkiOrani || 0) > 0
                                   }
                                 : sec
                         )
@@ -175,7 +196,9 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
         if (!initialData?.id) return;
         const allProductIds = Array.from(
             new Set(
-                secenekler.flatMap(s => s.kalemler.map(k => k.urunVeHizmetKartiId)).filter(id => id > 0)
+                secenekler
+                    .flatMap((s) => s.kalemler.map((k) => k.urunVeHizmetKartiId))
+                    .filter((pid) => pid > 0)
             )
         );
         if (allProductIds.length === 0) return;
@@ -189,19 +212,25 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
             .then((analizList) => {
                 if (!analizList || analizList.length === 0) return;
                 const map = new Map<number, SicakSatisUrunMaliyetDto>();
-                analizList.forEach(item => map.set(item.urunId, item));
+                analizList.forEach((item) => map.set(item.urunId, item));
 
-                setSecenekler(prev =>
-                    prev.map(sec => ({
+                setSecenekler((prev) =>
+                    prev.map((sec) => ({
                         ...sec,
-                        kalemler: sec.kalemler.map(k => {
+                        kalemler: sec.kalemler.map((k) => {
                             const info = map.get(k.urunVeHizmetKartiId);
                             if (!info) return k;
                             return {
                                 ...k,
-                                birimAlisMaliyeti: k.birimAlisMaliyeti > 0 ? k.birimAlisMaliyeti : info.birimAlisMaliyetiKdvHaric,
+                                birimAlisMaliyeti:
+                                    k.birimAlisMaliyeti > 0
+                                        ? k.birimAlisMaliyeti
+                                        : info.birimAlisMaliyetiKdvHaric,
                                 alisMaliyetKaynagi: info.alisMaliyetKaynagi,
-                                birimBshFiyatFarki: k.birimBshFiyatFarki > 0 ? k.birimBshFiyatFarki : info.birimBshFiyatFarki,
+                                birimBshFiyatFarki:
+                                    k.birimBshFiyatFarki > 0
+                                        ? k.birimBshFiyatFarki
+                                        : info.birimBshFiyatFarki,
                                 satilabilirStokMiktari: info.satilabilirStokMiktari,
                                 toplamDepoMiktari: info.toplamDepoMiktari,
                                 anaResimUrl: info.anaResimUrl
@@ -220,7 +249,7 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
             return;
         }
 
-        const gecerliKalemler = activeSecenek.kalemler.map(k => {
+        const gecerliKalemler = activeSecenek.kalemler.map((k) => {
             const kdvHaricListe = k.kdvOrani > 0 ? k.listeFiyati / (1 + k.kdvOrani / 100) : k.listeFiyati;
             return {
                 urunVeHizmetKartiId: k.urunVeHizmetKartiId,
@@ -253,7 +282,7 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
     // Master alan güncelleme
     const handleMasterChange = useCallback(
         (field: string, value: any) => {
-            setFormData(prev => {
+            setFormData((prev) => {
                 const updated = { ...prev, [field]: value };
                 if (field === 'cariMetni') {
                     updated.cariId = '';
@@ -261,7 +290,7 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                 return updated;
             });
             if (onDirtyChange) onDirtyChange(true);
-            setErrors(prev => {
+            setErrors((prev) => {
                 if (!prev[field]) return prev;
                 const copy = { ...prev };
                 delete copy[field];
@@ -271,86 +300,147 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
         [onDirtyChange]
     );
 
-    // Cari Seçimi
+    // Cari nesnesini forma uygulayan ortak yardımcı (hem CariSecici hem Hızlı Cari için)
+    const applyCariToForm = useCallback(
+        (cari: any) => {
+            if (!cari) return;
+            const cariTamIsim =
+                cari.tipi === 1
+                    ? cari.unvan
+                    : [cari.ad, cari.ortaIsim, cari.soyad].filter(Boolean).join(' ');
+
+            setFormData((prev) => {
+                const isCorporate = cari.tipi === 1;
+                const next: SicakSatisTeklifFormData = {
+                    ...prev,
+                    cariId: String(cari.id),
+                    cariMetni: cariTamIsim,
+                    faturaUnvan: cariTamIsim,
+                    teslimAlacakKisi: cariTamIsim,
+                    vergiDairesi: cari.vergiDairesi || '',
+                    vergiNo: cari.vergiNo || cari.tcKimlikNo || '',
+                    nakliyeTelefon: cari.varsayilanAdresTelefon || cari.telefon || prev.nakliyeTelefon || '',
+                    faturaTeslimatAyni: !isCorporate && !cari.vergiDairesi
+                };
+
+                if (cari.adresler && cari.adresler.length > 0) {
+                    const faturaAdresleri = cari.adresler.filter((a: any) => a.tipi === 1 || a.tipi === 3);
+                    const nakliyeAdresleri = cari.adresler.filter((a: any) => a.tipi === 2 || a.tipi === 3);
+                    const varsayilanFatura =
+                        faturaAdresleri.find((a: any) => a.varsayilanMi) ||
+                        faturaAdresleri[0] ||
+                        cari.adresler[0];
+                    const varsayilanNakliye =
+                        nakliyeAdresleri.find((a: any) => a.varsayilanMi) ||
+                        nakliyeAdresleri[0] ||
+                        cari.adresler[0];
+
+                    const faturaMetni = varsayilanFatura
+                        ? varsayilanFatura.formattedAdres || varsayilanFatura.acikAdres || ''
+                        : '';
+                    const nakliyeMetni = varsayilanNakliye
+                        ? varsayilanNakliye.formattedAdres || varsayilanNakliye.acikAdres || ''
+                        : '';
+
+                    next.faturaAdresMetni = faturaMetni;
+                    next.faturaAdres = {
+                        ilId: varsayilanFatura?.ilId ?? null,
+                        ilceId: varsayilanFatura?.ilceId ?? null,
+                        ilAdi: varsayilanFatura?.ilAdi ?? null,
+                        ilceAdi: varsayilanFatura?.ilceAdi ?? null,
+                        acikAdres: varsayilanFatura?.acikAdres || faturaMetni
+                    };
+                    next.sevkAdresMetni = nakliyeMetni;
+                    next.sevkAdres = {
+                        ilId: varsayilanNakliye?.ilId ?? null,
+                        ilceId: varsayilanNakliye?.ilceId ?? null,
+                        ilAdi: varsayilanNakliye?.ilAdi ?? null,
+                        ilceAdi: varsayilanNakliye?.ilceAdi ?? null,
+                        acikAdres: varsayilanNakliye?.acikAdres || nakliyeMetni
+                    };
+                }
+                return next;
+            });
+
+            setErrors((prev) => {
+                const copy = { ...prev };
+                delete copy.cariId;
+                delete copy.teslimAlacakKisi;
+                return copy;
+            });
+            if (onDirtyChange) onDirtyChange(true);
+        },
+        [onDirtyChange]
+    );
+
+    // Cari Seçimi (Modal'dan)
     const handleCariSelect = useCallback(
         async (selectedItem: any) => {
             try {
                 setLoading(true);
                 const res = await axios.get(`/api/Cari/${selectedItem.id}`);
-                const cari = res.data;
-
-                const cariTamIsim =
-                    cari.tipi === 1
-                        ? cari.unvan
-                        : [cari.ad, cari.ortaIsim, cari.soyad].filter(Boolean).join(' ');
-
-                setFormData(prev => {
-                    const next = {
-                        ...prev,
-                        cariId: String(cari.id),
-                        cariMetni: cariTamIsim,
-                        faturaUnvan: cariTamIsim,
-                        teslimAlacakKisi: cariTamIsim,
-                        vergiDairesi: cari.vergiDairesi || '',
-                        vergiNo: cari.vergiNo || cari.tcKimlikNo || '',
-                        nakliyeTelefon: cari.varsayilanAdresTelefon || cari.telefon || ''
-                    };
-
-                    if (cari.adresler && cari.adresler.length > 0) {
-                        const faturaAdresleri = cari.adresler.filter((a: any) => a.tipi === 1 || a.tipi === 3);
-                        const nakliyeAdresleri = cari.adresler.filter((a: any) => a.tipi === 2 || a.tipi === 3);
-                        const varsayilanFatura =
-                            faturaAdresleri.find((a: any) => a.varsayilanMi) || faturaAdresleri[0] || cari.adresler[0];
-                        const varsayilanNakliye =
-                            nakliyeAdresleri.find((a: any) => a.varsayilanMi) || nakliyeAdresleri[0] || cari.adresler[0];
-
-                        next.faturaAdresMetni = varsayilanFatura
-                            ? varsayilanFatura.formattedAdres || varsayilanFatura.acikAdres || ''
-                            : '';
-                        next.sevkAdresMetni = varsayilanNakliye
-                            ? varsayilanNakliye.formattedAdres || varsayilanNakliye.acikAdres || ''
-                            : '';
-                    }
-                    return next;
-                });
-
-                setErrors(prev => {
-                    const copy = { ...prev };
-                    delete copy.cariId;
-                    return copy;
-                });
+                applyCariToForm(res.data);
                 setCariModalOpen(false);
-                if (onDirtyChange) onDirtyChange(true);
             } catch {
                 toast.error(t('sicak_satis.customer_load_error', 'Cari detayları yüklenemedi.'));
             } finally {
                 setLoading(false);
             }
         },
-        [onDirtyChange, t]
+        [applyCariToForm, t]
     );
 
-    // Cari Adres Seçimi
-    const handleCariAdresSelect = useCallback(
-        (adres: CariAdresItem) => {
-            const fullAddress = adres.formattedAdres || adres.acikAdres || '';
-            handleMasterChange(targetAddressField, fullAddress);
-            if (targetAddressField === 'sevkAdresMetni' && adres.telefon && !formData.nakliyeTelefon) {
-                handleMasterChange('nakliyeTelefon', adres.telefon);
+    // Adres Seçici / Rehberden Adres Uygulama
+    const handleApplyAddressFromPicker = useCallback(
+        (
+            target: 'sevk' | 'fatura',
+            text: string,
+            meta?: {
+                telefon?: string;
+                unvan?: string;
+                vergiDairesi?: string;
+                vergiNo?: string;
+                ilId?: number | null;
+                ilceId?: number | null;
+                ilAdi?: string | null;
+                ilceAdi?: string | null;
             }
-            setCariAdresModalOpen(false);
+        ) => {
+            const adresObj = {
+                ...createEmptyAdresValue(text),
+                ilId: meta?.ilId ?? null,
+                ilceId: meta?.ilceId ?? null,
+                ilAdi: meta?.ilAdi ?? null,
+                ilceAdi: meta?.ilceAdi ?? null,
+                acikAdres: text
+            };
+
+            if (target === 'sevk') {
+                handleMasterChange('sevkAdres', adresObj);
+                handleMasterChange('sevkAdresMetni', formatAdresValueToText(adresObj, text));
+                if (meta?.telefon && !formData.nakliyeTelefon) {
+                    handleMasterChange('nakliyeTelefon', meta.telefon);
+                }
+            } else {
+                handleMasterChange('faturaTeslimatAyni', false);
+                handleMasterChange('faturaAdres', adresObj);
+                handleMasterChange('faturaAdresMetni', formatAdresValueToText(adresObj, text));
+                if (meta?.unvan) handleMasterChange('faturaUnvan', meta.unvan);
+                if (meta?.vergiDairesi) handleMasterChange('vergiDairesi', meta.vergiDairesi);
+                if (meta?.vergiNo) handleMasterChange('vergiNo', meta.vergiNo);
+            }
         },
-        [handleMasterChange, targetAddressField, formData.nakliyeTelefon]
+        [handleMasterChange, formData.nakliyeTelefon]
     );
 
     // Aktif seçeneği güncelleme
     const updateActiveSecenek = useCallback(
         (updater: (sec: SicakSatisTeklifSecenegiState) => SicakSatisTeklifSecenegiState) => {
-            setSecenekler(prev =>
-                prev.map(sec => (sec.id === activeSecenek.id ? updater(sec) : sec))
+            setSecenekler((prev) =>
+                prev.map((sec) => (sec.id === activeSecenek.id ? updater(sec) : sec))
             );
             if (onDirtyChange) onDirtyChange(true);
-            setErrors(prev => {
+            setErrors((prev) => {
                 if (!prev.kalemler) return prev;
                 const copy = { ...prev };
                 delete copy.kalemler;
@@ -360,13 +450,131 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
         [activeSecenek?.id, onDirtyChange]
     );
 
+    // Ödeme Türü ve POS/Taksit Kontrolleri
+    const handleOdemeTuruChange = useCallback(
+        (odemeTuru: number) => {
+            updateActiveSecenek((sec) => {
+                if (odemeTuru === 1) {
+                    return {
+                        ...sec,
+                        odemeTuru: 1,
+                        secilenTaksitSayisi: 1,
+                        musteriVadeFarkiOrani: 0,
+                        bankaKesintiOrani: 0,
+                        vadeFarkiniMusteriyeYansit: false
+                    };
+                }
+                if (odemeTuru === 3) {
+                    return {
+                        ...sec,
+                        odemeTuru: 3,
+                        secilenPosCihazId: null,
+                        secilenPosCihazAdi: t('sicak_satis.payment_loan_short', 'Tüketici Kredisi'),
+                        secilenTaksitSayisi: sec.secilenTaksitSayisi >= 6 ? sec.secilenTaksitSayisi : 12,
+                        bankaKesintiOrani: 0
+                    };
+                }
+                // odemeTuru === 2 (Kredi Kartı / POS)
+                const defaultPos =
+                    baglam.posCihazlari.find((p) => p.posCihazId === sec.secilenPosCihazId) ||
+                    baglam.posCihazlari[0];
+                const defaultTaksit =
+                    defaultPos?.taksitler?.find((tk) => tk.taksitSayisi === sec.secilenTaksitSayisi) ||
+                    defaultPos?.taksitler?.[0];
+
+                const bankaOran = Number(defaultTaksit?.bankaKesintiOrani || 0);
+                const musteriOran = sec.vadeFarkiniMusteriyeYansit
+                    ? Number(defaultTaksit?.musteriVadeFarkiOrani || bankaOran)
+                    : Number(defaultTaksit?.musteriVadeFarkiOrani || 0);
+
+                return {
+                    ...sec,
+                    odemeTuru: 2,
+                    secilenPosCihazId: defaultPos?.posCihazId || null,
+                    secilenPosCihazAdi: defaultPos?.posCihazAdi || null,
+                    secilenTaksitSayisi: defaultTaksit?.taksitSayisi || 1,
+                    musteriVadeFarkiOrani: musteriOran,
+                    bankaKesintiOrani: bankaOran
+                };
+            });
+        },
+        [updateActiveSecenek, baglam.posCihazlari, t]
+    );
+
+    const handlePosTaksitSelect = useCallback(
+        (
+            posCihazId: number | null,
+            posCihazAdi: string | null,
+            taksitSayisi: number,
+            musteriVadeFarkiOrani: number,
+            bankaKesintiOrani: number,
+            vadeFarkiniMusteriyeYansit?: boolean
+        ) => {
+            updateActiveSecenek((sec) => ({
+                ...sec,
+                secilenPosCihazId: posCihazId,
+                secilenPosCihazAdi: posCihazAdi,
+                secilenTaksitSayisi: taksitSayisi,
+                musteriVadeFarkiOrani,
+                bankaKesintiOrani,
+                vadeFarkiniMusteriyeYansit:
+                    vadeFarkiniMusteriyeYansit !== undefined
+                        ? vadeFarkiniMusteriyeYansit
+                        : sec.vadeFarkiniMusteriyeYansit
+            }));
+        },
+        [updateActiveSecenek]
+    );
+
+    const handleToggleVadeFarkiYansit = useCallback(
+        (yansit: boolean) => {
+            updateActiveSecenek((sec) => {
+                if (!yansit) {
+                    return {
+                        ...sec,
+                        vadeFarkiniMusteriyeYansit: false,
+                        musteriVadeFarkiOrani: 0
+                    };
+                }
+                const currentPos = baglam.posCihazlari.find(
+                    (p) => p.posCihazId === sec.secilenPosCihazId
+                );
+                const currentTaksit = currentPos?.taksitler?.find(
+                    (tk) => tk.taksitSayisi === sec.secilenTaksitSayisi
+                );
+                const suggestedRate =
+                    Number(currentTaksit?.musteriVadeFarkiOrani || 0) > 0
+                        ? Number(currentTaksit?.musteriVadeFarkiOrani || 0)
+                        : Number(sec.bankaKesintiOrani || currentTaksit?.bankaKesintiOrani || 0);
+
+                return {
+                    ...sec,
+                    vadeFarkiniMusteriyeYansit: true,
+                    musteriVadeFarkiOrani: suggestedRate
+                };
+            });
+        },
+        [updateActiveSecenek, baglam.posCihazlari]
+    );
+
+    const handleMusteriVadeFarkiOranChange = useCallback(
+        (oran: number) => {
+            updateActiveSecenek((sec) => ({
+                ...sec,
+                musteriVadeFarkiOrani: oran,
+                vadeFarkiniMusteriyeYansit: oran > 0 ? true : sec.vadeFarkiniMusteriyeYansit
+            }));
+        },
+        [updateActiveSecenek]
+    );
+
     // Sepete Ürün Ekleme
     const addProductsToActiveCart = useCallback(
         async (itemsToLoad: Array<{ urunId: number; miktar: number; fallbackPrice?: number }>) => {
             if (!itemsToLoad || itemsToLoad.length === 0) return;
             try {
                 setIsSearchingProduct(true);
-                const urunIds = itemsToLoad.map(i => i.urunId);
+                const urunIds = itemsToLoad.map((i) => i.urunId);
                 const maliyetBilgileri = await satisBelgeleriService.urunMaliyetAnaliz(
                     urunIds,
                     formData.tarih,
@@ -380,29 +588,34 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
 
                 const miktarMap = new Map<number, number>();
                 const fallbackPriceMap = new Map<number, number>();
-                itemsToLoad.forEach(item => {
+                itemsToLoad.forEach((item) => {
                     miktarMap.set(item.urunId, (miktarMap.get(item.urunId) || 0) + item.miktar);
                     if (item.fallbackPrice && item.fallbackPrice > 0) {
                         fallbackPriceMap.set(item.urunId, item.fallbackPrice);
                     }
                 });
 
-                updateActiveSecenek(sec => {
+                updateActiveSecenek((sec) => {
                     const mevcutKalemler = [...sec.kalemler];
 
-                    maliyetBilgileri.forEach(info => {
+                    maliyetBilgileri.forEach((info) => {
                         const eklenecekMiktar = miktarMap.get(info.urunId) || 1;
                         const fallbackFiyat = fallbackPriceMap.get(info.urunId) || 0;
-                        const resolvedListeFiyati = Number(info.listeSatisFiyatiKdvDahil || 0) || fallbackFiyat;
+                        const resolvedListeFiyati =
+                            Number(info.listeSatisFiyatiKdvDahil || 0) || fallbackFiyat;
                         const existingIndex = mevcutKalemler.findIndex(
-                            k => k.urunVeHizmetKartiId === info.urunId
+                            (k) => k.urunVeHizmetKartiId === info.urunId
                         );
 
                         if (existingIndex > -1) {
                             const existing = mevcutKalemler[existingIndex];
                             const yeniMiktar = existing.miktar + eklenecekMiktar;
-                            const bazListeFiyati = existing.listeFiyati > 0 ? existing.listeFiyati : resolvedListeFiyati;
-                            const bazTeklifFiyati = existing.teklifBirimFiyati > 0 ? existing.teklifBirimFiyati : bazListeFiyati;
+                            const bazListeFiyati =
+                                existing.listeFiyati > 0 ? existing.listeFiyati : resolvedListeFiyati;
+                            const bazTeklifFiyati =
+                                existing.teklifBirimFiyati > 0
+                                    ? existing.teklifBirimFiyati
+                                    : bazListeFiyati;
                             const yeniSatirToplam = Number((yeniMiktar * bazTeklifFiyati).toFixed(2));
                             const yeniIskontoTutari = Math.max(
                                 0,
@@ -430,7 +643,7 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                                 urunKodu: info.urunKodu,
                                 urunAdi: info.urunAdi,
                                 barkod: info.barkod,
-                                birimAdi: info.birimAdi || 'Adet',
+                                birimAdi: info.birimAdi || t('common.unit_piece', 'Adet'),
                                 miktar: eklenecekMiktar,
                                 kdvOrani: Number(info.kdvOrani ?? 20),
                                 listeFiyati: resolvedListeFiyati,
@@ -457,7 +670,9 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                 });
             } catch (err) {
                 console.error('Ürün sepete eklenirken hata:', err);
-                toast.error(t('sicak_satis.add_to_cart_error', 'Ürün sepete eklenirken bir hata oluştu.'));
+                toast.error(
+                    t('sicak_satis.add_to_cart_error', 'Ürün sepete eklenirken bir hata oluştu.')
+                );
             } finally {
                 setIsSearchingProduct(false);
             }
@@ -465,65 +680,91 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
         [formData.tarih, formData.cariId, updateActiveSecenek, t]
     );
 
-    // Barkod veya Kod ile Hızlı Ürün Arama
-    const handleQuickProductSearch = useCallback(async () => {
-        const query = quickSearchText.trim();
-        if (!query) return;
-
-        try {
-            setIsSearchingProduct(true);
-            const res = await axios.get('/api/UrunVeHizmetKartlari', {
-                params: { aramaKelimesi: query, sayfa: 1, sayfaBoyutu: 10 }
-            });
-            const list = Array.isArray(res.data)
-                ? res.data
-                : res.data?.items || res.data?.data || [];
-
-            if (list.length === 1) {
-                const u = list[0];
-                const fallbackPrice = Number(u.satisFiyatiKdvDahil || u.satisFiyati || 0);
-                await addProductsToActiveCart([{
-                    urunId: u.id,
+    // Canlı öneri dropdown'ından tek tıkla ekleme
+    const handleAddSuggestionProduct = useCallback(
+        async (product: { urunId: number; fallbackPrice?: number; ad?: string; kod?: string }) => {
+            await addProductsToActiveCart([
+                {
+                    urunId: product.urunId,
                     miktar: 1,
-                    fallbackPrice: fallbackPrice > 0 ? fallbackPrice : undefined
-                }]);
-                setQuickSearchText('');
-                toast.success(
-                    t('sicak_satis.product_added_toast', '{{urun}} sepete eklendi.', {
-                        urun: u.ad || u.kod
-                    })
-                );
-            } else if (list.length > 1) {
-                const exact = list.find(
-                    (u: any) =>
-                        (u.barkod && u.barkod.toLowerCase() === query.toLowerCase()) ||
-                        (u.kod && u.kod.toLowerCase() === query.toLowerCase())
-                );
-                if (exact) {
-                    const fallbackPrice = Number(exact.satisFiyatiKdvDahil || exact.satisFiyati || 0);
-                    await addProductsToActiveCart([{
-                        urunId: exact.id,
-                        miktar: 1,
-                        fallbackPrice: fallbackPrice > 0 ? fallbackPrice : undefined
-                    }]);
+                    fallbackPrice: product.fallbackPrice
+                }
+            ]);
+            toast.success(
+                t('sicak_satis.product_added_toast', '{{urun}} sepete eklendi.', {
+                    urun: product.ad || product.kod || ''
+                })
+            );
+        },
+        [addProductsToActiveCart, t]
+    );
+
+    // Barkod veya Kod ile Hızlı Ürün Arama
+    const handleQuickProductSearch = useCallback(
+        async (overrideQuery?: string) => {
+            const query = (overrideQuery !== undefined ? overrideQuery : quickSearchText).trim();
+            if (!query) return;
+
+            try {
+                setIsSearchingProduct(true);
+                const res = await axios.get('/api/UrunVeHizmetKartlari', {
+                    params: { aramaKelimesi: query, sayfa: 1, sayfaBoyutu: 10 }
+                });
+                const list = Array.isArray(res.data)
+                    ? res.data
+                    : res.data?.items || res.data?.data || [];
+
+                if (list.length === 1) {
+                    const u = list[0];
+                    const fallbackPrice = Number(u.satisFiyatiKdvDahil || u.satisFiyati || 0);
+                    await addProductsToActiveCart([
+                        {
+                            urunId: u.id,
+                            miktar: 1,
+                            fallbackPrice: fallbackPrice > 0 ? fallbackPrice : undefined
+                        }
+                    ]);
                     setQuickSearchText('');
                     toast.success(
                         t('sicak_satis.product_added_toast', '{{urun}} sepete eklendi.', {
-                            urun: exact.ad || exact.kod
+                            urun: u.ad || u.kod
                         })
                     );
+                } else if (list.length > 1) {
+                    const exact = list.find(
+                        (u: any) =>
+                            (u.barkod && u.barkod.toLowerCase() === query.toLowerCase()) ||
+                            (u.kod && u.kod.toLowerCase() === query.toLowerCase())
+                    );
+                    if (exact) {
+                        const fallbackPrice = Number(exact.satisFiyatiKdvDahil || exact.satisFiyati || 0);
+                        await addProductsToActiveCart([
+                            {
+                                urunId: exact.id,
+                                miktar: 1,
+                                fallbackPrice: fallbackPrice > 0 ? fallbackPrice : undefined
+                            }
+                        ]);
+                        setQuickSearchText('');
+                        toast.success(
+                            t('sicak_satis.product_added_toast', '{{urun}} sepete eklendi.', {
+                                urun: exact.ad || exact.kod
+                            })
+                        );
+                    } else {
+                        setUrunModalOpen(true);
+                    }
                 } else {
                     setUrunModalOpen(true);
                 }
-            } else {
+            } catch {
                 setUrunModalOpen(true);
+            } finally {
+                setIsSearchingProduct(false);
             }
-        } catch {
-            setUrunModalOpen(true);
-        } finally {
-            setIsSearchingProduct(false);
-        }
-    }, [quickSearchText, addProductsToActiveCart, t]);
+        },
+        [quickSearchText, addProductsToActiveCart, t]
+    );
 
     // Paket / Set Rehberini Aç
     const handleOpenPaketModal = useCallback(async () => {
@@ -555,7 +796,10 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
 
                 if (urunKalemleri.length === 0) {
                     toast.error(
-                        t('sicak_satis.package_empty_warning', 'Seçilen pakette doğrudan eklenecek tekil ürün bulunamadı.')
+                        t(
+                            'sicak_satis.package_empty_warning',
+                            'Seçilen pakette doğrudan eklenecek tekil ürün bulunamadı.'
+                        )
                     );
                     return;
                 }
@@ -579,10 +823,7 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
     // Yeni Teklif Seçeneği (Sekme) Ekleme
     const handleAddOptionTab = useCallback(() => {
         const nextSira = secenekler.length + 1;
-        const yeniSecenek = createEmptyTeklifSecenegi(
-            nextSira,
-            t('sicak_satis.option_prefix', 'Seçenek')
-        );
+        const yeniSecenek = createEmptyTeklifSecenegi(nextSira, t('sicak_satis.option_prefix', 'Seçenek'));
         if (baglam.posCihazlari.length > 0) {
             const defaultPos = baglam.posCihazlari[0];
             const defaultTaksit = defaultPos.taksitler?.[0];
@@ -591,8 +832,9 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
             yeniSecenek.secilenTaksitSayisi = defaultTaksit?.taksitSayisi || 1;
             yeniSecenek.musteriVadeFarkiOrani = defaultTaksit?.musteriVadeFarkiOrani || 0;
             yeniSecenek.bankaKesintiOrani = defaultTaksit?.bankaKesintiOrani || 0;
+            yeniSecenek.vadeFarkiniMusteriyeYansit = Number(defaultTaksit?.musteriVadeFarkiOrani || 0) > 0;
         }
-        setSecenekler(prev => [...prev, yeniSecenek]);
+        setSecenekler((prev) => [...prev, yeniSecenek]);
         setActiveSecenekId(yeniSecenek.id);
         if (onDirtyChange) onDirtyChange(true);
     }, [secenekler.length, baglam.posCihazlari, onDirtyChange, t]);
@@ -607,13 +849,13 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
             dbId: undefined,
             siraNo: nextSira,
             secenekAdi: `${activeSecenek.secenekAdi} (${t('sicak_satis.copy_suffix', 'Alternatif')})`,
-            kalemler: activeSecenek.kalemler.map(k => ({
+            kalemler: activeSecenek.kalemler.map((k) => ({
                 ...k,
                 id: `kalem_clone_${Date.now()}_${k.urunVeHizmetKartiId}_${Math.random().toString(36).substring(2, 5)}`,
                 dbId: undefined
             }))
         };
-        setSecenekler(prev => [...prev, cloned]);
+        setSecenekler((prev) => [...prev, cloned]);
         setActiveSecenekId(cloned.id);
         if (onDirtyChange) onDirtyChange(true);
         toast.success(
@@ -627,14 +869,18 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
     const handleRemoveOptionTab = useCallback(
         (secenekId: string) => {
             if (secenekler.length <= 1) {
-                toast.error(t('sicak_satis.min_one_option_warning', 'Teklifte en az bir seçenek bulunmalıdır.'));
+                toast.error(
+                    t('sicak_satis.min_one_option_warning', 'Teklifte en az bir seçenek bulunmalıdır.')
+                );
                 return;
             }
-            setSecenekler(prev => {
-                const filtered = prev.filter(s => s.id !== secenekId).map((s, idx) => ({
-                    ...s,
-                    siraNo: idx + 1
-                }));
+            setSecenekler((prev) => {
+                const filtered = prev
+                    .filter((s) => s.id !== secenekId)
+                    .map((s, idx) => ({
+                        ...s,
+                        siraNo: idx + 1
+                    }));
                 if (activeSecenekId === secenekId && filtered.length > 0) {
                     setActiveSecenekId(filtered[0].id);
                 }
@@ -648,8 +894,8 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
     // Seçenek Adını Değiştirme
     const handleRenameSecenek = useCallback(
         (secenekId: string, yeniAd: string) => {
-            setSecenekler(prev =>
-                prev.map(s => (s.id === secenekId ? { ...s, secenekAdi: yeniAd } : s))
+            setSecenekler((prev) =>
+                prev.map((s) => (s.id === secenekId ? { ...s, secenekAdi: yeniAd } : s))
             );
             if (onDirtyChange) onDirtyChange(true);
         },
@@ -672,7 +918,7 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
         let toplamAlisMaliyeti = 0;
         let toplamBshFiyatFarki = 0;
 
-        sec.kalemler.forEach(k => {
+        sec.kalemler.forEach((k) => {
             const satirPayiKdvDahil = k.satirToplam * oranFactor;
             const satirKdvHaric =
                 k.kdvOrani > 0 ? satirPayiKdvDahil / (1 + k.kdvOrani / 100) : satirPayiKdvDahil;
@@ -681,10 +927,10 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
             toplamBshFiyatFarki += k.miktar * (k.birimBshFiyatFarki || 0);
         });
 
-        const vadeFarkiTutari =
-            sec.odemeTuru === 2
-                ? Number((netSatisToplam * ((sec.musteriVadeFarkiOrani || 0) / 100)).toFixed(2))
-                : 0;
+        const hasMaturityDiff = sec.odemeTuru === 2 || sec.odemeTuru === 3;
+        const vadeFarkiTutari = hasMaturityDiff
+            ? Number((netSatisToplam * ((sec.musteriVadeFarkiOrani || 0) / 100)).toFixed(2))
+            : 0;
         const taksitliToplam = Number((netSatisToplam + vadeFarkiTutari).toFixed(2));
         const posKomisyonTutari =
             sec.odemeTuru === 2
@@ -748,7 +994,7 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                 firmaHakEdis = Number((indirimTutari * (kampanya.firmaHakEdisOrani / 100)).toFixed(2));
             }
 
-            updateActiveSecenek(sec => ({
+            updateActiveSecenek((sec) => ({
                 ...sec,
                 uygulananKampanyaId: kampanya.kampanyaId,
                 uygulananKampanyaAdi: kampanya.kampanyaAdi,
@@ -768,7 +1014,7 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
 
     // Kampanya Kaldırma
     const handleKampanyaKaldir = useCallback(() => {
-        updateActiveSecenek(sec => ({
+        updateActiveSecenek((sec) => ({
             ...sec,
             uygulananKampanyaId: null,
             uygulananKampanyaAdi: null,
@@ -785,17 +1031,13 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                 0,
                 activeSummary.araToplam - (activeSecenek.kampanyaIndirimTutari || 0)
             );
-            if (hedefNet <= 0 || hedefNet > kampanyaSonrasiTutar) {
-                toast.error(
-                    t(
-                        'sicak_satis.invalid_target_net_warning',
-                        'Hedef net tutar, ara toplamdan küçük ve sıfırdan büyük olmalıdır.'
-                    )
-                );
+            const validationErr = validateHedefNetTutar(hedefNet, kampanyaSonrasiTutar, t);
+            if (validationErr) {
+                toast.error(validationErr);
                 return;
             }
             const gerekenEkPazarlik = Number((kampanyaSonrasiTutar - hedefNet).toFixed(2));
-            updateActiveSecenek(sec => ({
+            updateActiveSecenek((sec) => ({
                 ...sec,
                 ekPazarlikIndirimTutari: gerekenEkPazarlik,
                 hedefNetTutarInput: String(hedefNet)
@@ -835,14 +1077,20 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                 secilenPosCihazAdi: sec.secilenPosCihazAdi || null,
                 secilenTaksitSayisi: sec.secilenTaksitSayisi || 1,
                 musteriVadeFarkiOrani: sec.musteriVadeFarkiOrani || 0,
+                musteriVadeFarkiTutari: sum.vadeFarkiTutari,
                 vadeFarkiTutari: sum.vadeFarkiTutari,
+                musteriOdemeToplam: sum.taksitliToplam,
                 taksitliToplamTutar: sum.taksitliToplam,
                 bankaKesintiOrani: sec.bankaKesintiOrani || 0,
+                bankaKesintiTutari: sum.posKomisyonTutari,
                 posKomisyonTutari: sum.posKomisyonTutari,
                 toplamAlisMaliyeti: sum.toplamAlisMaliyeti,
+                toplamBshFiyatFarki: sum.toplamBshFiyatFarki,
+                netKarTutari: sum.gercekNetKarTutari,
+                netKarOrani: sum.gercekNetKarOrani,
                 gercekNetKarTutari: sum.gercekNetKarTutari,
                 gercekNetKarOrani: sum.gercekNetKarOrani,
-                kalemler: sec.kalemler.map(k => {
+                kalemler: sec.kalemler.map((k) => {
                     const satirNetKdvDahil = Number((k.satirToplam * oranFactor).toFixed(2));
                     const kdvHaricTutar =
                         k.kdvOrani > 0
@@ -879,7 +1127,33 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
         });
 
         const aktifPayload =
-            teklifSecenekleriPayload.find(p => p.secildiMi) || teklifSecenekleriPayload[0];
+            teklifSecenekleriPayload.find((p) => p.secildiMi) || teklifSecenekleriPayload[0];
+
+        const resolvedSevkText = formatAdresValueToText(formData.sevkAdres, formData.sevkAdresMetni);
+        const resolvedFaturaText = formData.faturaTeslimatAyni
+            ? resolvedSevkText
+            : formatAdresValueToText(formData.faturaAdres, formData.faturaAdresMetni);
+
+        const resolvedFaturaUnvan = formData.faturaTeslimatAyni
+            ? formData.cariMetni || formData.teslimAlacakKisi || formData.faturaUnvan || null
+            : formData.faturaUnvan || formData.cariMetni || formData.teslimAlacakKisi || null;
+
+        const sevkAdresDetay =
+            formData.sevkAdres?.ilId || formData.sevkAdres?.ilceId
+                ? {
+                      adresIlId: formData.sevkAdres.ilId ? Number(formData.sevkAdres.ilId) : null,
+                      adresIlceId: formData.sevkAdres.ilceId ? Number(formData.sevkAdres.ilceId) : null
+                  }
+                : null;
+
+        const faturaAdresSource = formData.faturaTeslimatAyni ? formData.sevkAdres : formData.faturaAdres;
+        const faturaAdresDetay =
+            faturaAdresSource?.ilId || faturaAdresSource?.ilceId
+                ? {
+                      adresIlId: faturaAdresSource.ilId ? Number(faturaAdresSource.ilId) : null,
+                      adresIlceId: faturaAdresSource.ilceId ? Number(faturaAdresSource.ilceId) : null
+                  }
+                : null;
 
         return {
             belgeNo: baglam.otomatikNumaraVerilsinMi ? formData.belgeNo || '[OTOMATIK]' : formData.belgeNo,
@@ -888,13 +1162,15 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
             tarih: formData.tarih,
             gecerlilikTarihi: formData.gecerlilikTarihi || null,
             cariId: formData.cariId ? Number(formData.cariId) : null,
-            teslimAlacakKisi: formData.teslimAlacakKisi || null,
+            teslimAlacakKisi: formData.teslimAlacakKisi || formData.cariMetni || null,
             nakliyeTelefon: formData.nakliyeTelefon || null,
-            sevkAdresMetni: formData.sevkAdresMetni || null,
-            faturaUnvan: formData.faturaUnvan || formData.cariMetni || null,
-            vergiDairesi: formData.vergiDairesi || null,
-            vergiNo: formData.vergiNo || null,
-            faturaAdresMetni: formData.faturaAdresMetni || null,
+            sevkAdresMetni: resolvedSevkText || null,
+            sevkAdresDetay,
+            faturaUnvan: resolvedFaturaUnvan,
+            vergiDairesi: formData.faturaTeslimatAyni ? null : formData.vergiDairesi || null,
+            vergiNo: formData.faturaTeslimatAyni ? null : formData.vergiNo || null,
+            faturaAdresMetni: resolvedFaturaText || null,
+            faturaAdresDetay,
             aciklama: formData.aciklama || null,
             siparisNotu: formData.siparisNotu || null,
             paraBirimi: formData.paraBirimi || 'TRY',
@@ -903,48 +1179,37 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
         };
     }, [secenekler, activeSecenek?.id, calculateSecenekSummary, baglam.otomatikNumaraVerilsinMi, formData]);
 
-    // 1. AŞAMA DOĞRULAMASI (Teklif & Geçerlilik Bilgileri)
+    // 1. ADIM DOĞRULAMASI (Belge Meta + Ürünler & Sepet)
     const handleValidateStep1 = useCallback((): boolean => {
-        const step1Errors = validateSicakSatisTeklifStep1(
+        const { fieldErrors, cartError } = validateSicakSatisTeklifStep1(
             formData,
+            secenekler,
+            activeSecenek,
             baglam.otomatikNumaraVerilsinMi,
             t
         );
 
-        if (Object.keys(step1Errors).length > 0) {
-            setErrors(prev => ({ ...prev, ...step1Errors }));
-            const firstErr = Object.values(step1Errors)[0];
-            toast.error(firstErr);
+        if (Object.keys(fieldErrors).length > 0) {
+            setErrors((prev) => ({ ...prev, ...fieldErrors }));
+            setIsDocMetaExpanded(true);
+            toast.error(Object.values(fieldErrors)[0]);
             return false;
         }
 
-        setErrors(prev => {
-            const next = { ...prev };
-            delete next.tarih;
-            delete next.belgeNo;
-            delete next.gecerlilikTarihi;
-            return next;
-        });
-        return true;
-    }, [formData, baglam.otomatikNumaraVerilsinMi, t]);
+        if (cartError) {
+            toast.error(cartError);
+            return false;
+        }
 
-    // 2. AŞAMA DOĞRULAMASI (Ürün Seçimi & Sepet)
+        return true;
+    }, [formData, secenekler, activeSecenek, baglam.otomatikNumaraVerilsinMi, t]);
+
+    // 2. ADIM DOĞRULAMASI (Teklif Kaydetme: Cari VEYA Misafir Adı)
     const handleValidateStep2 = useCallback((): boolean => {
-        const step2Err = validateSicakSatisTeklifStep2(secenekler, activeSecenek, t);
-        if (step2Err) {
-            toast.error(step2Err);
-            return false;
-        }
-        return true;
-    }, [secenekler, activeSecenek, t]);
-
-    // 3. AŞAMA DOĞRULAMASI (Tüketici Bilgileri & Onay)
-    const handleValidateStep3 = useCallback((): boolean => {
-        const step3Errors = validateSicakSatisTeklifStep3(formData, t);
-        if (Object.keys(step3Errors).length > 0) {
-            setErrors(prev => ({ ...prev, ...step3Errors }));
-            const firstErr = Object.values(step3Errors)[0];
-            toast.error(firstErr);
+        const step2Errors = validateSicakSatisTeklifStep2ForQuote(formData, t);
+        if (Object.keys(step2Errors).length > 0) {
+            setErrors((prev) => ({ ...prev, ...step2Errors }));
+            toast.error(Object.values(step2Errors)[0]);
             return false;
         }
         return true;
@@ -952,14 +1217,14 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
 
     // TEKLİFİ KAYDETME (onFinish)
     const handleFinish = useCallback(async () => {
-        const validStep1 = handleValidateStep1();
-        if (!validStep1) return;
-
-        const validStep2 = handleValidateStep2();
-        if (!validStep2) return;
-
-        const validStep3 = handleValidateStep3();
-        if (!validStep3) return;
+        if (!handleValidateStep1()) {
+            setActiveStepIndex(0);
+            return;
+        }
+        if (!handleValidateStep2()) {
+            setActiveStepIndex(1);
+            return;
+        }
 
         try {
             setIsSaving(true);
@@ -971,11 +1236,15 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                     id: initialData.id,
                     ...payload
                 });
-                toast.success(t('sicak_satis.quote_updated_success', 'Sıcak satış teklifi başarıyla güncellendi.'));
+                toast.success(
+                    t('sicak_satis.quote_updated_success', 'Sıcak satış teklifi başarıyla güncellendi.')
+                );
             } else {
                 const res = await satisBelgeleriService.teklifOlustur(payload);
                 savedId = res?.id;
-                toast.success(t('sicak_satis.quote_created_success', 'Sıcak satış teklifi başarıyla kaydedildi.'));
+                toast.success(
+                    t('sicak_satis.quote_created_success', 'Sıcak satış teklifi başarıyla kaydedildi.')
+                );
             }
 
             if (onDirtyChange) onDirtyChange(false);
@@ -992,7 +1261,6 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
     }, [
         handleValidateStep1,
         handleValidateStep2,
-        handleValidateStep3,
         buildSavePayload,
         initialData?.id,
         onDirtyChange,
@@ -1000,18 +1268,28 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
         t
     ]);
 
-    // SEÇİLİ SEÇENEĞİ ALINAN SİPARİŞE DÖNÜŞTÜRME
+    // SEÇİLİ SEÇENEĞİ ALINAN SİPARİŞE DÖNÜŞTÜRME (Yalnız 2. Adım / Düzenleme Modunda — Cari Zorunlu)
     const handleConvertToOrder = useCallback(async () => {
         const validationErrors = validateSicakSatisTeklifForm(
             formData,
             secenekler,
             baglam.otomatikNumaraVerilsinMi,
+            true,
             t
         );
 
         if (Object.keys(validationErrors).length > 0) {
             setErrors(validationErrors);
             toast.error(Object.values(validationErrors)[0]);
+
+            if (validationErrors.belgeNo || validationErrors.tarih || validationErrors.gecerlilikTarihi) {
+                setIsDocMetaExpanded(true);
+            } else if (validationErrors.kalemler) {
+                setActiveStepIndex(0);
+            } else if (validationErrors.cariId) {
+                setActiveStepIndex(1);
+                focusSicakSatisCariField();
+            }
             return;
         }
 
@@ -1028,19 +1306,21 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
             }
 
             if (!belgeId) {
-                throw new Error('Belge ID alınamadı.');
+                throw new Error(t('sicak_satis.doc_id_missing_error', 'Belge ID alınamadı.'));
             }
 
             const guncelBelge = await satisBelgeleriService.getById(belgeId);
             const secenekList = guncelBelge?.teklifSecenekleri || [];
-            const activeIndex = secenekler.findIndex(s => s.id === activeSecenek.id);
+            const activeIndex = secenekler.findIndex((s) => s.id === activeSecenek.id);
             const eslesenSecenek =
                 secenekList[activeIndex] ||
                 secenekList.find((s: any) => s.secenekAdi === activeSecenek.secenekAdi) ||
                 secenekList[0];
 
             if (!eslesenSecenek?.id) {
-                throw new Error('Onaylanacak teklif seçeneği bulunamadı.');
+                throw new Error(
+                    t('sicak_satis.option_not_found_error', 'Onaylanacak teklif seçeneği bulunamadı.')
+                );
             }
 
             const onayRes = await satisBelgeleriService.teklifSecenegiOnayla(
@@ -1079,13 +1359,73 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
         t
     ]);
 
-    const pageTitle = initialData?.id
-        ? t('sicak_satis.wizard_edit_title', 'Sıcak Satış Teklifi Düzenle')
-        : t('sicak_satis.wizard_page_title', 'Sıcak Satış & Teklif Sihirbazı');
+    const totalCartItems = useMemo(
+        () => secenekler.reduce((acc, s) => acc + s.kalemler.length, 0),
+        [secenekler]
+    );
+
+    // Sağ üst ActionMenu Hook
+    const actionMenu = useSicakSatisTeklifActionMenu({
+        activeStepIndex,
+        formData,
+        optionCount: secenekler.length,
+        hasCartItems: totalCartItems > 0,
+        applicableCampaignCount: kampanyaAnalizSonucu?.uygulanabilirKampanyalar?.length || 0,
+        onApplyAddressFromPicker: handleApplyAddressFromPicker,
+        onToggleDocumentMetaBar: () => setIsDocMetaExpanded((prev) => !prev),
+        onOpenCampaignModal: () => setKampanyaModalOpen(true),
+        onCloneActiveOption: handleCloneActiveOptionTab,
+        onOpenCompareModal: () => setCompareModalOpen(true),
+        onOpenPrintPreview: () => setPrintModalOpen(true)
+    });
+
+    const pageTitle = isEditMode
+        ? formData.belgeNo
+            ? `${formData.belgeNo} — ${t('sicak_satis.wizard_edit_title', 'Sıcak Satış Teklifi')}`
+            : t('sicak_satis.wizard_edit_title', 'Sıcak Satış Teklifi Düzenle')
+        : t('sicak_satis.wizard_page_title', 'Sıcak Satış & Teklif');
 
     const pageSubtitle = t(
-        'sicak_satis.wizard_subtitle',
-        'Teklif geçerlilik süresini belirleyin, alternatif sepetler hazırlayın ve tüketici bilgilerini tamamlayarak teklifi oluşturun.'
+        'sicak_satis.wizard_subtitle_v2',
+        'Ürünleri ekleyip alternatif sepetler ve POS taksit planları hazırlayın, ardından müşteri bilgilerini tamamlayarak teklifi kaydedin veya siparişe dönüştürün.'
+    );
+
+    const recordBreadcrumbTitle = isEditMode
+        ? formData.belgeNo || formData.cariMetni || t('sicak_satis.wizard_edit_title', 'Sıcak Satış Teklifi')
+        : t('sicak_satis.new_quote_btn', 'Yeni Sıcak Satış Teklifi');
+
+    const stickyProfitSummary = (
+        <SicakSatisKarlilikBar
+            secenekAdi={activeSecenek.secenekAdi}
+            currencySymbol={currencySymbol}
+            odemeTuru={activeSecenek.odemeTuru}
+            netSatisToplam={activeSummary.netSatisToplam}
+            taksitliToplam={activeSummary.taksitliToplam}
+            secilenTaksitSayisi={activeSecenek.secilenTaksitSayisi}
+            toplamAlisMaliyeti={activeSummary.toplamAlisMaliyeti}
+            kampanyaFirmaHakEdisTutari={activeSummary.kampanyaFirmaHakEdis}
+            toplamBshFiyatFarki={activeSummary.toplamBshFiyatFarki}
+            posKomisyonTutari={activeSummary.posKomisyonTutari}
+            gercekNetKarTutari={activeSummary.gercekNetKarTutari}
+            gercekNetKarOrani={activeSummary.gercekNetKarOrani}
+            kritikKarOrani={baglam.kritikKarOrani}
+            hedefKarOrani={baglam.hedefKarOrani}
+            yuksekKarOrani={baglam.yuksekKarOrani}
+            kalemSayisi={activeSecenek.kalemler.length}
+        />
+    );
+
+    const convertToOrderFooterAction = (
+        <BaseButton
+            variant="primary"
+            className="sicak-satis-footer-convert-btn"
+            onClick={handleConvertToOrder}
+            disabled={loading || isSaving || isConvertingOrder || activeSecenek.kalemler.length === 0}
+            isSaving={isConvertingOrder}
+            loadingText={t('auto_isleniyor_3f1b', 'İşleniyor...')}
+            icon={<CheckCircle2 size={16} />}
+            text={t('sicak_satis.convert_to_order_action', 'Siparişe Dönüştür')}
+        />
     );
 
     return (
@@ -1093,42 +1433,60 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
             <BaseWizardPage
                 id="sicakSatisTeklifWizardPage"
                 title={pageTitle}
+                recordTitle={recordBreadcrumbTitle}
                 subtitle={pageSubtitle}
                 icon={<ShoppingCart size={20} />}
                 showBackButton={true}
                 onClose={onCancel}
                 onFinish={handleFinish}
-                finishText={t('sicak_satis.finish_save_quote', 'Teklifi Kaydet')}
+                finishText={t('kaydet', 'Kaydet')}
+                nextText={t('sicak_satis.next_to_customer_step', 'Müşteri & Onay')}
                 isFinishing={loading || isSaving || isConvertingOrder}
-            >
-                {/* 1. AŞAMA: TEKLİF & GEÇERLİLİK BİLGİLERİ */}
-                <WizardStep
-                    id="step-teklif-bilgileri"
-                    title={t('sicak_satis.step1_title', 'Teklif & Geçerlilik Bilgileri')}
-                    onValidate={handleValidateStep1}
-                >
-                    <SicakSatisTeklifBilgiStep
+                isEditMode={isEditMode}
+                showFooterInTabMode={true}
+                stickyFooter={true}
+                allowFreeNavigation={true}
+                hideCancelButton={true}
+                hidePrevOnFirstStep={true}
+                activeStepIndex={activeStepIndex}
+                onStepChange={setActiveStepIndex}
+                extraDropdownActions={actionMenu.extraDropdownActions}
+                footerSummary={stickyProfitSummary}
+                footerExtraActions={isEditMode ? convertToOrderFooterAction : undefined}
+                stepBanner={
+                    <SicakSatisBelgeBanner
                         formData={formData}
                         onMasterChange={handleMasterChange}
                         errors={errors}
                         baglam={baglam}
                         currencySymbol={currencySymbol}
+                        isExpanded={isDocMetaExpanded}
+                        onToggleExpanded={() => setIsDocMetaExpanded((prev) => !prev)}
+                        isEditMode={isEditMode}
                     />
-                </WizardStep>
-
-                {/* 2. AŞAMA: ÜRÜN SEÇİMİ & TEKLİF SEPETİ */}
+                }
+            >
+                {/* 1. ADIM: ÜRÜNLER, PAZARLIK & ÖDEME */}
                 <WizardStep
-                    id="step-urun-secimi"
-                    title={t('sicak_satis.step2_title', 'Ürün Seçimi & Teklif Sepeti')}
-                    onValidate={handleValidateStep2}
+                    id="step-urun-pazarlik"
+                    title={t('sicak_satis.step1_cockpit_title', 'Ürünler, Pazarlık & Ödeme')}
+                    description={t(
+                        'sicak_satis.step1_cockpit_desc',
+                        'Alternatif sepetler, iskonto ve POS taksit planı'
+                    )}
+                    icon={<ShoppingCart size={15} />}
+                    badge={
+                        activeSecenek.kalemler.length > 0
+                            ? `${activeSecenek.kalemler.length} ${t('sicak_satis.item_short', 'Ürün')}`
+                            : undefined
+                    }
+                    onValidate={handleValidateStep1}
                 >
                     <SicakSatisUrunSecimStep
                         formData={formData}
-                        onMasterChange={handleMasterChange}
                         baglam={baglam}
                         secenekler={secenekler}
                         activeSecenek={activeSecenek}
-                        activeSecenekId={activeSecenekId}
                         onSelectSecenekId={setActiveSecenekId}
                         onUpdateActiveSecenek={updateActiveSecenek}
                         onAddOptionTab={handleAddOptionTab}
@@ -1139,30 +1497,44 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                         setQuickSearchText={setQuickSearchText}
                         isSearchingProduct={isSearchingProduct}
                         onQuickProductSearch={handleQuickProductSearch}
+                        onAddSuggestionProduct={handleAddSuggestionProduct}
                         onOpenUrunModal={() => setUrunModalOpen(true)}
                         onOpenPaketModal={handleOpenPaketModal}
                         onOpenKampanyaModal={() => setKampanyaModalOpen(true)}
+                        onKampanyaKaldir={handleKampanyaKaldir}
+                        onOpenCompareModal={() => setCompareModalOpen(true)}
                         kampanyaAnalizSonucu={kampanyaAnalizSonucu}
                         currencySymbol={currencySymbol}
                         calculateSecenekSummary={calculateSecenekSummary}
                         handleHedefNetTutarApply={handleHedefNetTutarApply}
-                        quickInputRef={quickInputRef}
-                        onConvertToOrder={handleConvertToOrder}
-                        isConvertingOrder={isConvertingOrder}
+                        onOdemeTuruChange={handleOdemeTuruChange}
+                        onPosTaksitSelect={handlePosTaksitSelect}
+                        onToggleVadeFarkiYansit={handleToggleVadeFarkiYansit}
+                        onMusteriVadeFarkiOranChange={handleMusteriVadeFarkiOranChange}
                     />
                 </WizardStep>
 
-                {/* 3. AŞAMA: TÜKETİCİ BİLGİLERİ & ONAY */}
+                {/* 2. ADIM: MÜŞTERİ, TESLİMAT & ONAY */}
                 <WizardStep
-                    id="step-tuketici-bilgileri"
-                    title={t('sicak_satis.step3_title', 'Tüketici Bilgileri & Onay')}
-                    onValidate={handleValidateStep3}
+                    id="step-musteri-onay"
+                    title={t('sicak_satis.step2_customer_title', 'Müşteri, Teslimat & Onay')}
+                    description={t(
+                        'sicak_satis.step2_customer_desc',
+                        'Cari seçimi, hızlı müşteri kaydı, adres ve çıktı'
+                    )}
+                    icon={<UserCheck size={15} />}
+                    badge={
+                        formData.cariMetni || formData.teslimAlacakKisi
+                            ? formData.cariMetni || formData.teslimAlacakKisi
+                            : undefined
+                    }
+                    onValidate={handleValidateStep2}
+                    footerExtraActions={convertToOrderFooterAction}
                 >
                     <SicakSatisTuketiciStep
                         formData={formData}
                         onMasterChange={handleMasterChange}
                         errors={errors}
-                        baglam={baglam}
                         secenekler={secenekler}
                         activeSecenek={activeSecenek}
                         activeSecenekId={activeSecenekId}
@@ -1170,16 +1542,10 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                         currencySymbol={currencySymbol}
                         calculateSecenekSummary={calculateSecenekSummary}
                         onOpenCariModal={() => setCariModalOpen(true)}
-                        onOpenAddressModal={(target) => {
-                            if (!formData.cariId) {
-                                toast.error(t('CariAdresSecici_cariSeciniz', 'Lütfen önce bir cari seçiniz.'), { icon: '⚠️' });
-                                return;
-                            }
-                            setTargetAddressField(target);
-                            setCariAdresModalOpen(true);
-                        }}
-                        onConvertToOrder={handleConvertToOrder}
-                        isConvertingOrder={isConvertingOrder}
+                        onOpenQuickCariModal={() => setQuickCariModalOpen(true)}
+                        onOpenAddressModal={(target) => actionMenu.openCariAdresModal(target)}
+                        onOpenCompareModal={() => setCompareModalOpen(true)}
+                        onOpenPrintPreview={() => setPrintModalOpen(true)}
                     />
                 </WizardStep>
             </BaseWizardPage>
@@ -1192,18 +1558,33 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                 initialSearchText={formData.cariMetni}
             />
 
+            {/* Hızlı Yeni Müşteri Oluşturma Modalı */}
+            <SicakSatisHizliCariModal
+                isOpen={quickCariModalOpen}
+                onClose={() => setQuickCariModalOpen(false)}
+                initialName={formData.teslimAlacakKisi || formData.cariMetni}
+                initialPhone={formData.nakliyeTelefon}
+                initialAdres={formData.sevkAdres}
+                paraBirimi={formData.paraBirimi}
+                onCreated={applyCariToForm}
+            />
+
             {/* Ürün Seçici Modal */}
             <UrunSeciciModal
                 isOpen={urunModalOpen}
                 onClose={() => setUrunModalOpen(false)}
                 onSelect={async (selectedProduct: any) => {
                     if (!selectedProduct?.id) return;
-                    const fallbackPrice = Number(selectedProduct.satisFiyatiKdvDahil || selectedProduct.satisFiyati || 0);
-                    await addProductsToActiveCart([{
-                        urunId: Number(selectedProduct.id),
-                        miktar: 1,
-                        fallbackPrice: fallbackPrice > 0 ? fallbackPrice : undefined
-                    }]);
+                    const fallbackPrice = Number(
+                        selectedProduct.satisFiyatiKdvDahil || selectedProduct.satisFiyati || 0
+                    );
+                    await addProductsToActiveCart([
+                        {
+                            urunId: Number(selectedProduct.id),
+                            miktar: 1,
+                            fallbackPrice: fallbackPrice > 0 ? fallbackPrice : undefined
+                        }
+                    ]);
                     setUrunModalOpen(false);
                     setQuickSearchText('');
                 }}
@@ -1242,9 +1623,15 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                                             ({paket.kalemSayisi} {t('sicak_satis.item_short', 'Ürün')})
                                         </span>
                                     </div>
-                                    <button type="button" className="sicak-satis-paket-load-btn">
-                                        <span>{t('sicak_satis.load_into_cart', 'Sepete Yükle')}</span>
-                                    </button>
+                                    <BaseButton
+                                        variant="primary"
+                                        className="sicak-satis-compact-btn"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            handlePaketSelect(paket);
+                                        }}
+                                        text={t('sicak_satis.load_into_cart', 'Sepete Yükle')}
+                                    />
                                 </div>
                             ))
                         )}
@@ -1252,15 +1639,38 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                 </BasePopup>
             )}
 
-            {/* Cari Adres Seçici Modal */}
-            {cariAdresModalOpen && (
-                <CariAdresSecici
-                    isOpen={cariAdresModalOpen}
-                    onClose={() => setCariAdresModalOpen(false)}
-                    cariId={Number(formData.cariId)}
-                    onSelect={handleCariAdresSelect}
-                />
-            )}
+            {/* Alternatif Seçenek Karşılaştırma Modalı (Müşteri Sunumu) */}
+            <SicakSatisSecenekKarsilastirmaModal
+                isOpen={compareModalOpen}
+                onClose={() => setCompareModalOpen(false)}
+                secenekler={secenekler}
+                activeSecenekId={activeSecenek.id}
+                currencySymbol={currencySymbol}
+                calculateSecenekSummary={calculateSecenekSummary}
+                onSelectSecenek={(secId) => {
+                    setActiveSecenekId(secId);
+                    const picked = secenekler.find((s) => s.id === secId);
+                    if (picked) {
+                        toast.success(
+                            t('sicak_satis.option_selected_toast', '{{ad}} aktif teklif seçeneği olarak seçildi.', {
+                                ad: picked.secenekAdi
+                            })
+                        );
+                    }
+                }}
+                onOpenPrintPreview={() => setPrintModalOpen(true)}
+            />
+
+            {/* Teklif Yazdır / PDF Önizleme Modalı */}
+            <SicakSatisTeklifYazdirModal
+                isOpen={printModalOpen}
+                onClose={() => setPrintModalOpen(false)}
+                formData={formData}
+                secenekler={secenekler}
+                activeSecenekId={activeSecenek.id}
+                currencySymbol={currencySymbol}
+                calculateSecenekSummary={calculateSecenekSummary}
+            />
 
             {/* Kampanya Analiz Modalı */}
             <SiparisKampanyaAnalizModal
@@ -1271,11 +1681,14 @@ const SicakSatisTeklifForm: React.FC<SicakSatisTeklifFormProps> = ({
                 onKampanyaUygula={handleKampanyaUygula}
                 uygulananKampanya={
                     kampanyaAnalizSonucu?.uygulanabilirKampanyalar.find(
-                        k => k.kampanyaId === activeSecenek.uygulananKampanyaId
+                        (k) => k.kampanyaId === activeSecenek.uygulananKampanyaId
                     ) || null
                 }
                 onKampanyaKaldir={handleKampanyaKaldir}
             />
+
+            {/* Cari Adres & Merkezi Adres Rehberi Modalları */}
+            {actionMenu.renderAddressModals()}
         </>
     );
 };

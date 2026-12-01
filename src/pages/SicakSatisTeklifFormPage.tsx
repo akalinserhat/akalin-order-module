@@ -5,7 +5,7 @@
  * - /siparisler/teklif/yeni ve /siparisler/teklif/:id rotalarını karşılar.
  * - Mevcut teklif düzenlenirken detay verisini yükler, kaydedilmemiş değişiklik uyarısını
  *   ve liste aktif satır hafızasını (sessionStorage + location.state) yönetir.
- * - 3 aşamalı SicakSatisTeklifForm sihirbazını barındırır.
+ * - 2 aşamalı SicakSatisTeklifForm sihirbazını barındırır (düzenleme modunda sekmeli görünüm).
  */
 
 import React, { useState, useEffect, useCallback } from 'react';

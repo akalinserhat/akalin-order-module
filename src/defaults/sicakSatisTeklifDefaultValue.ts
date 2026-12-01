@@ -3,8 +3,11 @@
  *
  * Başlıca Sorumlulukları:
  * - Yeni sıcak satış teklif belgesi açılışında veya mevcut bir teklif düzenlenirken
- *   form başlık bilgilerini ve sekmeli teklif alternatiflerini (SatisTeklifSecenegi) hazırlar.
+ *   form başlık bilgilerini, yapısal adres state'lerini ve sekmeli teklif alternatiflerini (SatisTeklifSecenegi) hazırlar.
+ * - Hızlı yeni cari oluşturma modalı için varsayılan taslak (QuickCariDraft) modelini sunar.
  */
+
+import type { AdresValue } from '@akalin/ui';
 
 export interface SicakSatisSepetKalemi {
     id: string;
@@ -17,7 +20,7 @@ export interface SicakSatisSepetKalemi {
     miktar: number;
     kdvOrani: number;
     listeFiyati: number; // KDV Dahil Birim Liste Fiyatı
-    perakendeFiyat?: number; // KDV Dahil Perakende Satış Fiyatı (listeFiyati ile senkron)
+    perakendeFiyat?: number; // KDV Dahil Perakende Satış Fiyatı
     teklifBirimFiyati: number; // KDV Dahil Pazarlıklı Birim Fiyat
     iskontoOrani: number;
     iskontoTutari: number;
@@ -48,6 +51,7 @@ export interface SicakSatisTeklifSecenegiState {
     secilenTaksitSayisi: number;
     musteriVadeFarkiOrani: number;
     bankaKesintiOrani: number;
+    vadeFarkiniMusteriyeYansit: boolean;
 }
 
 export interface SicakSatisTeklifFormData {
@@ -63,10 +67,65 @@ export interface SicakSatisTeklifFormData {
     teslimAlacakKisi: string;
     nakliyeTelefon: string;
     sevkAdresMetni: string;
+    sevkAdres: AdresValue;
+    faturaTeslimatAyni: boolean;
     faturaUnvan: string;
     vergiDairesi: string;
     vergiNo: string;
     faturaAdresMetni: string;
+    faturaAdres: AdresValue;
+}
+
+export interface QuickCariDraft {
+    tipi: 1 | 2; // 1: Kurumsal, 2: Bireysel
+    ad: string;
+    soyad: string;
+    unvan: string;
+    telefon: string;
+    email: string;
+    tcKimlikNo: string;
+    vergiDairesi: string;
+    vergiNo: string;
+    adres: AdresValue;
+}
+
+export function createEmptyAdresValue(acikAdres = ''): AdresValue {
+    return {
+        ilId: null,
+        ilceId: null,
+        ilAdi: null,
+        ilceAdi: null,
+        acikAdres
+    };
+}
+
+export function formatAdresValueToText(adres?: AdresValue, fallbackText = ''): string {
+    if (!adres) return fallbackText;
+    const parts = [
+        adres.acikAdres?.trim() || adres.adres?.trim(),
+        [adres.ilceAdi?.trim(), adres.ilAdi?.trim()].filter(Boolean).join(' / ')
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(', ') : fallbackText;
+}
+
+export function createQuickCariDefaultDraft(initialName = '', initialPhone = '', initialAdres?: AdresValue): QuickCariDraft {
+    const trimmed = initialName.trim();
+    const parts = trimmed ? trimmed.split(/\s+/) : [];
+    const ad = parts.length > 1 ? parts.slice(0, -1).join(' ') : trimmed;
+    const soyad = parts.length > 1 ? parts[parts.length - 1] : '';
+
+    return {
+        tipi: 2, // Sıcak satışta çoğunlukla bireysel tüketici
+        ad,
+        soyad,
+        unvan: trimmed,
+        telefon: initialPhone || '',
+        email: '',
+        tcKimlikNo: '',
+        vergiDairesi: '',
+        vergiNo: '',
+        adres: initialAdres ? { ...initialAdres } : createEmptyAdresValue()
+    };
 }
 
 export function createEmptyTeklifSecenegi(siraNo: number, labelPrefix = 'Seçenek'): SicakSatisTeklifSecenegiState {
@@ -81,12 +140,13 @@ export function createEmptyTeklifSecenegi(siraNo: number, labelPrefix = 'Seçene
         kampanyaFirmaHakEdisTutari: 0,
         ekPazarlikIndirimTutari: 0,
         hedefNetTutarInput: '',
-        odemeTuru: 2, // Varsayılan Kredi Kartı / POS Simülasyonu açık
+        odemeTuru: 2, // Varsayılan Kredi Kartı / POS Simülasyonu
         secilenPosCihazId: null,
         secilenPosCihazAdi: null,
         secilenTaksitSayisi: 1,
         musteriVadeFarkiOrani: 0,
-        bankaKesintiOrani: 0
+        bankaKesintiOrani: 0,
+        vadeFarkiniMusteriyeYansit: false
     };
 }
 
@@ -101,6 +161,14 @@ export function getSicakSatisTeklifDefaultValues(initialData?: any, defaultGecer
     validUntilDate.setDate(validUntilDate.getDate() + defaultGecerlilikGunu);
     const defaultValidUntil = validUntilDate.toISOString().split('T')[0];
 
+    const initialSevkMetni = initialData?.sevkAdresMetni || '';
+    const initialFaturaMetni = initialData?.faturaAdresMetni || '';
+    const isSameInvoice = !initialData?.id
+        ? true
+        : (!initialFaturaMetni || initialFaturaMetni === initialSevkMetni) &&
+          !initialData?.vergiDairesi &&
+          !initialData?.vergiNo;
+
     const formData: SicakSatisTeklifFormData = {
         id: initialData?.id,
         belgeNo: initialData?.belgeNo || '',
@@ -113,11 +181,14 @@ export function getSicakSatisTeklifDefaultValues(initialData?: any, defaultGecer
         paraBirimi: initialData?.paraBirimi || 'TRY',
         teslimAlacakKisi: initialData?.teslimAlacakKisi || '',
         nakliyeTelefon: initialData?.nakliyeTelefon || '',
-        sevkAdresMetni: initialData?.sevkAdresMetni || '',
+        sevkAdresMetni: initialSevkMetni,
+        sevkAdres: createEmptyAdresValue(initialSevkMetni),
+        faturaTeslimatAyni: isSameInvoice,
         faturaUnvan: initialData?.faturaUnvan || initialData?.cariUnvan || '',
         vergiDairesi: initialData?.vergiDairesi || '',
         vergiNo: initialData?.vergiNo || '',
-        faturaAdresMetni: initialData?.faturaAdresMetni || ''
+        faturaAdresMetni: initialFaturaMetni,
+        faturaAdres: createEmptyAdresValue(initialFaturaMetni)
     };
 
     if (initialData?.teklifSecenekleri && initialData.teklifSecenekleri.length > 0) {
@@ -138,6 +209,7 @@ export function getSicakSatisTeklifDefaultValues(initialData?: any, defaultGecer
             secilenTaksitSayisi: Number(ts.secilenTaksitSayisi || 1),
             musteriVadeFarkiOrani: Number(ts.musteriVadeFarkiOrani || 0),
             bankaKesintiOrani: Number(ts.bankaKesintiOrani || 0),
+            vadeFarkiniMusteriyeYansit: Number(ts.musteriVadeFarkiOrani || 0) > 0,
             kalemler: (ts.kalemler || []).map((k: any, kIdx: number) => {
                 const miktar = Number(k.miktar || 1);
                 const listeFiyati = Number(k.listeFiyati || 0);

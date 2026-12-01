@@ -2,33 +2,63 @@
  * Webakus ERP - Sıcak Satış & Pazarlık (Teklif) Formu Otomatik Odaklanma (AutoFocus) Hook'u
  *
  * Başlıca Sorumlulukları:
- * - Sayfa ilk açıldığında veya üst sekme / teklif seçeneği sekmesi değiştiğinde
- *   barkod / ürün hızlı arama inputuna veya ilk etkin alana otomatik odaklanmayı sağlar.
+ * - 1. Adımda (Ürünler, Pazarlık & Ödeme) sayfa ilk açıldığında veya teklif seçeneği sekmesi değiştiğinde
+ *   barkod / ürün hızlı arama inputuna otomatik odaklanmayı sağlar.
+ * - 2. Adıma (Müşteri, Teslimat & Onay) geçildiğinde kayıtlı cari seçili değilse müşteri alanına odaklanır.
+ * - Siparişe dönüştürme sırasında cari eksikse cari seçici alanına odaklanıp görünür alana kaydırır.
  */
 
 import { useEffect } from 'react';
 
 export interface UseSicakSatisTeklifAutoFocusOptions {
-    otomatikNumaraVerilsinMi?: boolean;
-    activeHeaderTab?: string | number;
+    activeStepIndex: number;
     activeOptionTabId?: string | number;
-    isEditMode?: boolean;
+    hasSelectedCari?: boolean;
 }
 
+export const focusSicakSatisCariField = () => {
+    setTimeout(() => {
+        const container = document.getElementById('sicakSatisCariFieldWrap');
+        const input = container?.querySelector('input:not([disabled])') as HTMLInputElement | null;
+        if (input) {
+            input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            input.focus();
+        }
+    }, 60);
+};
+
+export const focusSicakSatisProductSearch = () => {
+    setTimeout(() => {
+        const barkodInput = document.getElementById('sicakSatisBarkodInput') as HTMLInputElement | null;
+        if (barkodInput && !barkodInput.disabled) {
+            barkodInput.focus();
+        }
+    }, 80);
+};
+
 export const useSicakSatisTeklifAutoFocus = ({
-    activeHeaderTab,
-    activeOptionTabId
+    activeStepIndex,
+    activeOptionTabId,
+    hasSelectedCari
 }: UseSicakSatisTeklifAutoFocusOptions) => {
     useEffect(() => {
         const timer = setTimeout(() => {
-            const barkodInput = document.getElementById('sicakSatisBarkodInput') as HTMLInputElement | null;
-            if (barkodInput && !barkodInput.disabled) {
-                barkodInput.focus();
+            if (activeStepIndex === 0) {
+                const barkodInput = document.getElementById('sicakSatisBarkodInput') as HTMLInputElement | null;
+                if (barkodInput && !barkodInput.disabled) {
+                    barkodInput.focus();
+                }
+            } else if (activeStepIndex === 1 && !hasSelectedCari) {
+                const container = document.getElementById('sicakSatisCariFieldWrap');
+                const input = container?.querySelector('input:not([disabled])') as HTMLInputElement | null;
+                if (input) {
+                    input.focus();
+                }
             }
-        }, 80);
+        }, 90);
 
         return () => clearTimeout(timer);
-    }, [activeHeaderTab, activeOptionTabId]);
+    }, [activeStepIndex, activeOptionTabId, hasSelectedCari]);
 };
 
 export default useSicakSatisTeklifAutoFocus;

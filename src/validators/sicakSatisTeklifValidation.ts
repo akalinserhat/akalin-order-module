@@ -2,14 +2,22 @@
  * Webakus ERP - Sıcak Satış & Pazarlık (Teklif) Formu Doğrulama Kuralları (sicakSatisTeklifValidation.ts)
  *
  * Başlıca Sorumlulukları:
- * - Form başlığı (Tarih, Geçerlilik Tarihi, Belge No, Cari) için anlık alan doğrulaması (validateSicakSatisTeklifField)
- * - Çoklu teklif sekmeleri ve sepet kalemleri için toplu doğrulama (validateSicakSatisTeklifForm)
+ * - 2 Adımlı Sıcak Satış Sihirbazı doğrulama kurallarını saf (pure) fonksiyonlar olarak yönetir:
+ *   - Belge meta bilgileri (Tarih, Son Geçerlilik Tarihi, Manuel Belge No)
+ *   - 1. Adım: Ürün & Alternatif Sepet Kalemleri
+ *   - 2. Adım (Teklif Kaydet): Kayıtlı cari VEYA misafir müşteri adı/iletişimi esnekliği
+ *   - 2. Adım (Siparişe Dönüştür): Kayıtlı Cari zorunluluğu
+ * - Hızlı yeni cari oluşturma modalı doğrulama kuralları (validateQuickCariField / validateQuickCariForm)
  */
 
+import { validateTCKN, validateVKN } from '@akalin/ui';
 import type {
     SicakSatisTeklifFormData,
-    SicakSatisTeklifSecenegiState
+    SicakSatisTeklifSecenegiState,
+    QuickCariDraft
 } from '../defaults/sicakSatisTeklifDefaultValue';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const validateSicakSatisTeklifField = (
     field: string,
@@ -34,6 +42,14 @@ export const validateSicakSatisTeklifField = (
                 return t('sicak_satis.validation.cari_required', 'Teklif verilecek müşteri (cari) seçilmelidir.');
             }
             break;
+        case 'teslimAlacakKisi':
+            if (!formData?.cariId && !formData?.teslimAlacakKisi?.trim() && !formData?.faturaUnvan?.trim() && !formData?.cariMetni?.trim()) {
+                return t(
+                    'sicak_satis.validation.customer_or_guest_required',
+                    'Lütfen kayıtlı bir cari seçiniz veya misafir teklifi için müşteri adını giriniz.'
+                );
+            }
+            break;
         case 'gecerlilikTarihi':
             if (!formData?.gecerlilikTarihi) {
                 return t('sicak_satis.validation.gecerlilik_required', 'Son geçerlilik tarihi zorunludur.');
@@ -51,7 +67,7 @@ export const validateSicakSatisTeklifField = (
     return null;
 };
 
-export const validateSicakSatisTeklifStep1 = (
+export const validateSicakSatisDocumentMeta = (
     formData: SicakSatisTeklifFormData,
     otomatikNumaraVerilsinMi = true,
     t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
@@ -76,7 +92,7 @@ export const validateSicakSatisTeklifStep1 = (
     return errors;
 };
 
-export const validateSicakSatisTeklifStep2 = (
+export const validateSicakSatisCart = (
     secenekler: SicakSatisTeklifSecenegiState[] = [],
     activeSecenek?: SicakSatisTeklifSecenegiState,
     t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
@@ -120,37 +136,165 @@ export const validateSicakSatisTeklifStep2 = (
     return null;
 };
 
-export const validateSicakSatisTeklifStep3 = (
-    formData: SicakSatisTeklifFormData,
-    t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
-): Record<string, string> => {
-    const errors: Record<string, string> = {};
-
-    const cariErr = validateSicakSatisTeklifField('cariId', formData, [], true, t);
-    if (cariErr) errors.cariId = cariErr;
-
-    return errors;
-};
-
-export const validateSicakSatisTeklifForm = (
+/** 1. Adım: Ürünler, Pazarlık & Ödeme + Belge Meta doğrulaması */
+export const validateSicakSatisTeklifStep1 = (
     formData: SicakSatisTeklifFormData,
     secenekler: SicakSatisTeklifSecenegiState[] = [],
+    activeSecenek?: SicakSatisTeklifSecenegiState,
     otomatikNumaraVerilsinMi = true,
+    t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
+): { fieldErrors: Record<string, string>; cartError: string | null } => {
+    const fieldErrors = validateSicakSatisDocumentMeta(formData, otomatikNumaraVerilsinMi, t);
+    const cartError = validateSicakSatisCart(secenekler, activeSecenek, t);
+    return { fieldErrors, cartError };
+};
+
+/** 2. Adım: Teklif Kaydetme Doğrulaması (Cari VEYA Misafir Müşteri Adı) */
+export const validateSicakSatisTeklifStep2ForQuote = (
+    formData: SicakSatisTeklifFormData,
     t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
 ): Record<string, string> => {
     const errors: Record<string, string> = {};
+    const hasCari = Boolean(formData?.cariId);
+    const hasGuestIdentity = Boolean(
+        formData?.teslimAlacakKisi?.trim() ||
+        formData?.faturaUnvan?.trim() ||
+        formData?.cariMetni?.trim()
+    );
 
-    const step1Errors = validateSicakSatisTeklifStep1(formData, otomatikNumaraVerilsinMi, t);
-    Object.assign(errors, step1Errors);
-
-    const step3Errors = validateSicakSatisTeklifStep3(formData, t);
-    Object.assign(errors, step3Errors);
-
-    const step2Err = validateSicakSatisTeklifStep2(secenekler, undefined, t);
-    if (step2Err) {
-        errors.kalemler = step2Err;
+    if (!hasCari && !hasGuestIdentity) {
+        errors.teslimAlacakKisi = t(
+            'sicak_satis.validation.customer_or_guest_required',
+            'Lütfen kayıtlı bir cari seçiniz veya misafir teklifi için müşteri adını giriniz.'
+        );
     }
 
     return errors;
 };
 
+/** 2. Adım: Siparişe Dönüştürme Doğrulaması (Kayıtlı Cari Zorunlu) */
+export const validateSicakSatisTeklifStep2ForOrder = (
+    formData: SicakSatisTeklifFormData,
+    t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
+): Record<string, string> => {
+    const errors: Record<string, string> = {};
+    if (!formData?.cariId) {
+        errors.cariId = t(
+            'sicak_satis.validation.cari_required_for_order',
+            'Siparişe dönüştürmek için kayıtlı bir müşteri (cari) seçmeli veya hızlıca oluşturmalısınız.'
+        );
+    }
+    return errors;
+};
+
+/** Tam Form Doğrulaması (Siparişe dönüştürme veya tam kontrol için) */
+export const validateSicakSatisTeklifForm = (
+    formData: SicakSatisTeklifFormData,
+    secenekler: SicakSatisTeklifSecenegiState[] = [],
+    otomatikNumaraVerilsinMi = true,
+    requireRegisteredCari = true,
+    t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
+): Record<string, string> => {
+    const errors: Record<string, string> = {};
+
+    Object.assign(errors, validateSicakSatisDocumentMeta(formData, otomatikNumaraVerilsinMi, t));
+
+    if (requireRegisteredCari) {
+        Object.assign(errors, validateSicakSatisTeklifStep2ForOrder(formData, t));
+    } else {
+        Object.assign(errors, validateSicakSatisTeklifStep2ForQuote(formData, t));
+    }
+
+    const cartErr = validateSicakSatisCart(secenekler, undefined, t);
+    if (cartErr) {
+        errors.kalemler = cartErr;
+    }
+
+    return errors;
+};
+
+/** Hedef Net Tutar (Düz Hesap) Doğrulaması */
+export const validateHedefNetTutar = (
+    hedefNet: number,
+    kampanyaSonrasiTutar: number,
+    t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
+): string | null => {
+    if (!Number.isFinite(hedefNet) || hedefNet <= 0 || hedefNet > kampanyaSonrasiTutar) {
+        return t(
+            'sicak_satis.invalid_target_net_warning',
+            'Hedef net tutar, ara toplamdan küçük ve sıfırdan büyük olmalıdır.'
+        );
+    }
+    return null;
+};
+
+/** Hızlı Yeni Cari Oluşturma Alan Doğrulaması */
+export const validateQuickCariField = (
+    field: keyof QuickCariDraft | string,
+    draft: QuickCariDraft,
+    t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
+): string | null => {
+    switch (field) {
+        case 'ad':
+            if (draft.tipi === 2 && !draft.ad?.trim()) {
+                return t('sicak_satis.quick_cari.name_required', 'Müşteri adı zorunludur.');
+            }
+            break;
+        case 'soyad':
+            if (draft.tipi === 2 && !draft.soyad?.trim()) {
+                return t('sicak_satis.quick_cari.surname_required', 'Müşteri soyadı zorunludur.');
+            }
+            break;
+        case 'unvan':
+            if (draft.tipi === 1 && !draft.unvan?.trim()) {
+                return t('sicak_satis.quick_cari.title_required', 'Firma / Ticari ünvan zorunludur.');
+            }
+            break;
+        case 'tcKimlikNo':
+            if (draft.tipi === 2 && draft.tcKimlikNo?.trim()) {
+                const digits = draft.tcKimlikNo.replace(/\D/g, '');
+                if (!validateTCKN(digits)) {
+                    return t('sicak_satis.quick_cari.tckn_invalid', 'Geçerli bir 11 haneli T.C. Kimlik Numarası giriniz.');
+                }
+            }
+            break;
+        case 'vergiNo':
+            if (draft.tipi === 1 && draft.vergiNo?.trim()) {
+                const digits = draft.vergiNo.replace(/\D/g, '');
+                if (!validateVKN(digits)) {
+                    return t('sicak_satis.quick_cari.vkn_invalid', 'Geçerli bir 10 haneli Vergi Numarası giriniz.');
+                }
+            }
+            break;
+        case 'email':
+            if (draft.email?.trim() && !EMAIL_REGEX.test(draft.email.trim())) {
+                return t('sicak_satis.quick_cari.email_invalid', 'Geçerli bir e-posta adresi giriniz.');
+            }
+            break;
+        default:
+            break;
+    }
+    return null;
+};
+
+/** Hızlı Yeni Cari Oluşturma Toplu Doğrulaması */
+export const validateQuickCariForm = (
+    draft: QuickCariDraft,
+    t: any = (k: any, def: any) => (typeof def === 'string' ? def : k)
+): Record<string, string> => {
+    const fields: Array<keyof QuickCariDraft> =
+        draft.tipi === 2
+            ? ['ad', 'soyad', 'tcKimlikNo', 'email']
+            : ['unvan', 'vergiNo', 'email'];
+
+    const errors: Record<string, string> = {};
+    for (const f of fields) {
+        const err = validateQuickCariField(f, draft, t);
+        if (err) errors[f] = err;
+    }
+    return errors;
+};
+
+// Geriye dönük export uyumluluğu
+export const validateSicakSatisTeklifStep2 = validateSicakSatisCart;
+export const validateSicakSatisTeklifStep3 = validateSicakSatisTeklifStep2ForOrder;
