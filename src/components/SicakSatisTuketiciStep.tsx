@@ -35,8 +35,9 @@ import {
     BaseSwitch,
     PhoneInput,
     NotInput,
-    AdresInput,
+    AcikAdresAutocomplete,
     FieldError,
+    type AcikAdresHierarchyPatch,
     type AdresValue
 } from '@akalin/ui';
 import {
@@ -261,15 +262,46 @@ export const SicakSatisTuketiciStep: React.FC<SicakSatisTuketiciStepProps> = ({
                         </div>
 
                         <div className="col-span-2">
-                            <AdresInput
-                                value={formData.sevkAdres}
-                                onChange={handleSevkAdresChange}
-                                adresLabel={t('auto_teslimat_adresi_label', 'Teslimat / Sevk Açık Adresi')}
-                                adresPlaceholder={t(
+                            <AcikAdresAutocomplete
+                                value={formData.sevkAdres?.acikAdres || formData.sevkAdres?.adres || ''}
+                                ilId={formData.sevkAdres?.ilId ?? null}
+                                ilceId={formData.sevkAdres?.ilceId ?? null}
+                                ilAdi={formData.sevkAdres?.ilAdi ?? null}
+                                ilceAdi={formData.sevkAdres?.ilceAdi ?? null}
+                                adresKoyId={formData.sevkAdres?.adresKoyId ?? null}
+                                adresMahalleId={formData.sevkAdres?.adresMahalleId ?? null}
+                                adresCaddeSokakId={formData.sevkAdres?.adresCaddeSokakId ?? null}
+                                adresDisKapiId={formData.sevkAdres?.adresDisKapiId ?? null}
+                                adresIcKapiId={formData.sevkAdres?.adresIcKapiId ?? null}
+                                label={t('auto_teslimat_adresi_label', 'Teslimat / Sevk Açık Adresi')}
+                                placeholder={t(
                                     'sicak_satis.shipping_address_placeholder',
                                     'Mahalle, cadde, bina ve daire bilgilerini giriniz...'
                                 )}
                                 rows={2}
+                                onChange={(text) =>
+                                    handleSevkAdresChange({
+                                        ...(formData.sevkAdres || {}),
+                                        acikAdres: text,
+                                        adres: text
+                                    })
+                                }
+                                onSelectHierarchy={(patch: AcikAdresHierarchyPatch) =>
+                                    handleSevkAdresChange({
+                                        ...(formData.sevkAdres || {}),
+                                        ilId: patch.adresIlId !== undefined ? patch.adresIlId : (formData.sevkAdres?.ilId ?? null),
+                                        ilAdi: patch.ilAdi !== undefined ? patch.ilAdi : (formData.sevkAdres?.ilAdi ?? null),
+                                        ilceId: patch.adresIlceId !== undefined ? patch.adresIlceId : (formData.sevkAdres?.ilceId ?? null),
+                                        ilceAdi: patch.ilceAdi !== undefined ? patch.ilceAdi : (formData.sevkAdres?.ilceAdi ?? null),
+                                        adresKoyId: patch.adresKoyId !== undefined ? patch.adresKoyId : (formData.sevkAdres?.adresKoyId ?? null),
+                                        adresMahalleId: patch.adresMahalleId !== undefined ? patch.adresMahalleId : (formData.sevkAdres?.adresMahalleId ?? null),
+                                        adresCaddeSokakId: patch.adresCaddeSokakId ?? null,
+                                        adresDisKapiId: patch.adresDisKapiId ?? null,
+                                        adresIcKapiId: patch.adresIcKapiId ?? null,
+                                        acikAdres: patch.adres,
+                                        adres: patch.adres
+                                    })
+                                }
                             />
                         </div>
                     </div>
@@ -351,15 +383,46 @@ export const SicakSatisTuketiciStep: React.FC<SicakSatisTuketiciStepProps> = ({
                             </div>
 
                             <div className="col-span-2">
-                                <AdresInput
-                                    value={formData.faturaAdres}
-                                    onChange={handleFaturaAdresChange}
-                                    adresLabel={t('auto_fatura_adresi_label', 'Fatura Açık Adresi')}
-                                    adresPlaceholder={t(
+                                <AcikAdresAutocomplete
+                                    value={formData.faturaAdres?.acikAdres || formData.faturaAdres?.adres || ''}
+                                    ilId={formData.faturaAdres?.ilId ?? null}
+                                    ilceId={formData.faturaAdres?.ilceId ?? null}
+                                    ilAdi={formData.faturaAdres?.ilAdi ?? null}
+                                    ilceAdi={formData.faturaAdres?.ilceAdi ?? null}
+                                    adresKoyId={formData.faturaAdres?.adresKoyId ?? null}
+                                    adresMahalleId={formData.faturaAdres?.adresMahalleId ?? null}
+                                    adresCaddeSokakId={formData.faturaAdres?.adresCaddeSokakId ?? null}
+                                    adresDisKapiId={formData.faturaAdres?.adresDisKapiId ?? null}
+                                    adresIcKapiId={formData.faturaAdres?.adresIcKapiId ?? null}
+                                    label={t('auto_fatura_adresi_label', 'Fatura Açık Adresi')}
+                                    placeholder={t(
                                         'sicak_satis.invoice_address_placeholder',
                                         'Fatura adresi giriniz...'
                                     )}
                                     rows={2}
+                                    onChange={(text) =>
+                                        handleFaturaAdresChange({
+                                            ...(formData.faturaAdres || {}),
+                                            acikAdres: text,
+                                            adres: text
+                                        })
+                                    }
+                                    onSelectHierarchy={(patch: AcikAdresHierarchyPatch) =>
+                                        handleFaturaAdresChange({
+                                            ...(formData.faturaAdres || {}),
+                                            ilId: patch.adresIlId !== undefined ? patch.adresIlId : (formData.faturaAdres?.ilId ?? null),
+                                            ilAdi: patch.ilAdi !== undefined ? patch.ilAdi : (formData.faturaAdres?.ilAdi ?? null),
+                                            ilceId: patch.adresIlceId !== undefined ? patch.adresIlceId : (formData.faturaAdres?.ilceId ?? null),
+                                            ilceAdi: patch.ilceAdi !== undefined ? patch.ilceAdi : (formData.faturaAdres?.ilceAdi ?? null),
+                                            adresKoyId: patch.adresKoyId !== undefined ? patch.adresKoyId : (formData.faturaAdres?.adresKoyId ?? null),
+                                            adresMahalleId: patch.adresMahalleId !== undefined ? patch.adresMahalleId : (formData.faturaAdres?.adresMahalleId ?? null),
+                                            adresCaddeSokakId: patch.adresCaddeSokakId ?? null,
+                                            adresDisKapiId: patch.adresDisKapiId ?? null,
+                                            adresIcKapiId: patch.adresIcKapiId ?? null,
+                                            acikAdres: patch.adres,
+                                            adres: patch.adres
+                                        })
+                                    }
                                 />
                             </div>
                         </div>

@@ -27,7 +27,7 @@ import { SpreadsheetGrid } from '@akalin/ui';
 import { CurrencyInput } from '@akalin/ui';
 import { BaseInput } from '@akalin/ui';
 import SiparisKampanyaAnalizModal from './SiparisKampanyaAnalizModal';
-import { CariSeciciInput, PhoneInput, UrunSeciciModal, SiparisSeciciInput, IrsaliyeSeciciModal, DocumentResultPanel, DocumentResultPanelsGroup, FieldError, BirimSecici, DateInput, NotInput, UrunSeciciInput, AdresInput } from '@akalin/ui';
+import { CariSeciciInput, PhoneInput, UrunSeciciModal, SiparisSeciciInput, IrsaliyeSeciciModal, DocumentResultPanel, DocumentResultPanelsGroup, FieldError, BirimSecici, DateInput, NotInput, UrunSeciciInput, AcikAdresAutocomplete, type AcikAdresHierarchyPatch } from '@akalin/ui';
 import SiparisSeciciList from './SiparisSeciciList';
 import { CariSeciciList as CariSeciciModal } from '@akalin/customer_module';
 import { getCurrencySymbol } from '../utils/currencyUtils';
@@ -1939,19 +1939,20 @@ const SiparisForm: React.FC<SiparisFormProps> = ({ initialData, tip, onSuccess, 
                                 </DocumentHeaderField>
 
                                 <div className="col-span-full">
-                                    <AdresInput
+                                    <AcikAdresAutocomplete
                                         ilId={formData.nakliyeIlId}
                                         ilceId={formData.nakliyeIlceId}
                                         ilAdi={formData.nakliyeIlAdi}
                                         ilceAdi={formData.nakliyeIlceAdi}
-                                        acikAdres={formData.nakliyeAdres}
-                                        adresLabel={t('auto_teslimat_adresi_label', 'Teslimat / Sevk Adresi')}
-                                        onChange={(val) => {
-                                            handleMasterChange('nakliyeIlId', val.ilId);
-                                            handleMasterChange('nakliyeIlceId', val.ilceId);
-                                            handleMasterChange('nakliyeIlAdi', val.ilAdi);
-                                            handleMasterChange('nakliyeIlceAdi', val.ilceAdi);
-                                            handleMasterChange('nakliyeAdres', val.acikAdres || val.adres || '');
+                                        value={formData.nakliyeAdres || ''}
+                                        label={t('auto_teslimat_adresi_label', 'Teslimat / Sevk Adresi')}
+                                        onChange={(text) => handleMasterChange('nakliyeAdres', text)}
+                                        onSelectHierarchy={(patch: AcikAdresHierarchyPatch) => {
+                                            if (patch.adresIlId !== undefined) handleMasterChange('nakliyeIlId', patch.adresIlId);
+                                            if (patch.adresIlceId !== undefined) handleMasterChange('nakliyeIlceId', patch.adresIlceId);
+                                            if (patch.ilAdi !== undefined) handleMasterChange('nakliyeIlAdi', patch.ilAdi);
+                                            if (patch.ilceAdi !== undefined) handleMasterChange('nakliyeIlceAdi', patch.ilceAdi);
+                                            handleMasterChange('nakliyeAdres', patch.adres);
                                         }}
                                     />
                                 </div>
@@ -2000,19 +2001,20 @@ const SiparisForm: React.FC<SiparisFormProps> = ({ initialData, tip, onSuccess, 
                                     </div>
                                 </DocumentHeaderField>
                                 <div className="col-span-full">
-                                    <AdresInput
+                                    <AcikAdresAutocomplete
                                         ilId={formData.faturaIlId}
                                         ilceId={formData.faturaIlceId}
                                         ilAdi={formData.faturaIlAdi}
                                         ilceAdi={formData.faturaIlceAdi}
-                                        acikAdres={formData.faturaAdres}
-                                        adresLabel={t('auto_fatura_adresi_label', 'Fatura Adresi')}
-                                        onChange={(val) => {
-                                            handleMasterChange('faturaIlId', val.ilId);
-                                            handleMasterChange('faturaIlceId', val.ilceId);
-                                            handleMasterChange('faturaIlAdi', val.ilAdi);
-                                            handleMasterChange('faturaIlceAdi', val.ilceAdi);
-                                            handleMasterChange('faturaAdres', val.acikAdres || val.adres || '');
+                                        value={formData.faturaAdres || ''}
+                                        label={t('auto_fatura_adresi_label', 'Fatura Adresi')}
+                                        onChange={(text) => handleMasterChange('faturaAdres', text)}
+                                        onSelectHierarchy={(patch: AcikAdresHierarchyPatch) => {
+                                            if (patch.adresIlId !== undefined) handleMasterChange('faturaIlId', patch.adresIlId);
+                                            if (patch.adresIlceId !== undefined) handleMasterChange('faturaIlceId', patch.adresIlceId);
+                                            if (patch.ilAdi !== undefined) handleMasterChange('faturaIlAdi', patch.ilAdi);
+                                            if (patch.ilceAdi !== undefined) handleMasterChange('faturaIlceAdi', patch.ilceAdi);
+                                            handleMasterChange('faturaAdres', patch.adres);
                                         }}
                                     />
                                 </div>

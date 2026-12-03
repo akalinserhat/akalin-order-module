@@ -21,8 +21,9 @@ import {
     PhoneInput,
     EmailInput,
     VergiKimlikInput,
-    AdresInput,
+    AcikAdresAutocomplete,
     FieldError,
+    type AcikAdresHierarchyPatch,
     type AdresValue
 } from '@akalin/ui';
 import {
@@ -314,10 +315,42 @@ export const SicakSatisHizliCariModal: React.FC<SicakSatisHizliCariModalProps> =
                     </div>
 
                     <div className="col-span-2">
-                        <AdresInput
-                            value={draft.adres}
-                            onChange={(val) => handleFieldChange('adres', val)}
+                        <AcikAdresAutocomplete
+                            label={t('auto_adres', 'Adres')}
+                            value={draft.adres?.acikAdres || draft.adres?.adres || ''}
+                            ilId={draft.adres?.ilId ?? null}
+                            ilceId={draft.adres?.ilceId ?? null}
+                            ilAdi={draft.adres?.ilAdi ?? null}
+                            ilceAdi={draft.adres?.ilceAdi ?? null}
+                            adresKoyId={draft.adres?.adresKoyId ?? null}
+                            adresMahalleId={draft.adres?.adresMahalleId ?? null}
+                            adresCaddeSokakId={draft.adres?.adresCaddeSokakId ?? null}
+                            adresDisKapiId={draft.adres?.adresDisKapiId ?? null}
+                            adresIcKapiId={draft.adres?.adresIcKapiId ?? null}
                             rows={2}
+                            onChange={(text) =>
+                                handleFieldChange('adres', {
+                                    ...(draft.adres || {}),
+                                    acikAdres: text,
+                                    adres: text
+                                })
+                            }
+                            onSelectHierarchy={(patch: AcikAdresHierarchyPatch) =>
+                                handleFieldChange('adres', {
+                                    ...(draft.adres || {}),
+                                    ilId: patch.adresIlId !== undefined ? patch.adresIlId : (draft.adres?.ilId ?? null),
+                                    ilAdi: patch.ilAdi !== undefined ? patch.ilAdi : (draft.adres?.ilAdi ?? null),
+                                    ilceId: patch.adresIlceId !== undefined ? patch.adresIlceId : (draft.adres?.ilceId ?? null),
+                                    ilceAdi: patch.ilceAdi !== undefined ? patch.ilceAdi : (draft.adres?.ilceAdi ?? null),
+                                    adresKoyId: patch.adresKoyId !== undefined ? patch.adresKoyId : (draft.adres?.adresKoyId ?? null),
+                                    adresMahalleId: patch.adresMahalleId !== undefined ? patch.adresMahalleId : (draft.adres?.adresMahalleId ?? null),
+                                    adresCaddeSokakId: patch.adresCaddeSokakId ?? null,
+                                    adresDisKapiId: patch.adresDisKapiId ?? null,
+                                    adresIcKapiId: patch.adresIcKapiId ?? null,
+                                    acikAdres: patch.adres,
+                                    adres: patch.adres
+                                })
+                            }
                         />
                     </div>
                 </div>
