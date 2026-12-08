@@ -104,7 +104,20 @@ export const orderDocuments: IModuleEntityDefinition[] = [
   }
 ];
 
-export const orderReports: IModuleEntityDefinition[] = [];
+export const orderReports: IModuleEntityDefinition[] = [
+  {
+    id: 'kampanya-hakedis-takip',
+    category: 'rapor',
+    titleKey: 'hakedis_sayfa_baslik',
+    title: 'Kampanya Hakediş & Mutabakat',
+    description: 'Dağıtıcı kampanya hakediş uyumluluk, ileri teslim son tarih ve %75 nakliye/montaj takibi',
+    route: '/siparisler/hakedis-takip',
+    listRoute: '/siparisler/hakedis-takip',
+    useStandardCrud: false,
+    showInMenu: true,
+    isRegistered: true
+  }
+];
 
 export const orderEntities: IModuleEntityDefinition[] = [
   ...orderCards,

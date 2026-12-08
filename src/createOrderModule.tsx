@@ -3,7 +3,7 @@
  */
 
 import React, { lazy, Suspense } from 'react';
-import { ShoppingCart, RotateCcw, Sparkles } from 'lucide-react';
+import { ShoppingCart, RotateCcw, Sparkles, BadgeCheck } from 'lucide-react';
 import { type IModuleDefinition } from '@akalin/module_core';
 import {
   OrderServiceProvider,
@@ -17,6 +17,7 @@ import { orderCards, orderDocuments, orderReports } from './definitions/entities
 const SiparislerPage = lazy(() => import('./pages/Siparisler'));
 const SiparisFormPage = lazy(() => import('./pages/SiparisFormPage'));
 const SicakSatisTeklifFormPage = lazy(() => import('./pages/SicakSatisTeklifFormPage'));
+const KampanyaHakedisTakipPage = lazy(() => import('./pages/KampanyaHakedisTakipPage'));
 
 export const createOrderModule = (
   config: OrderModuleConfig = {},
@@ -37,6 +38,7 @@ export const createOrderModule = (
   const ConnectedSiparislerPage = withProvider(SiparislerPage);
   const ConnectedSiparisFormPage = withProvider(SiparisFormPage);
   const ConnectedSicakSatisTeklifFormPage = withProvider(SicakSatisTeklifFormPage);
+  const ConnectedKampanyaHakedisTakipPage = withProvider(KampanyaHakedisTakipPage);
 
   return {
     id: 'siparis-yonetimi',
@@ -51,6 +53,11 @@ export const createOrderModule = (
     documents: orderDocuments,
     reports: orderReports,
     routes: [
+      {
+        path: '/siparisler/hakedis-takip',
+        element: React.createElement(ConnectedKampanyaHakedisTakipPage),
+        title: 'Kampanya Hakediş & Mutabakat'
+      },
       {
         path: '/siparisler/teklif/yeni',
         element: React.createElement(ConnectedSicakSatisTeklifFormPage),
@@ -124,6 +131,14 @@ export const createOrderModule = (
             icon: React.createElement(RotateCcw, { size: 16 }),
             order: 4,
             requiredPermissions: ['siparis.belge.verilen-siparis-iade.goruntule']
+          },
+          {
+            id: 'kampanya-hakedis-takip-menu',
+            label: 'Kampanya Hakediş & Mutabakat',
+            path: '/siparisler/hakedis-takip',
+            icon: React.createElement(BadgeCheck, { size: 16 }),
+            order: 5,
+            requiredPermissions: ['siparis.belge.alinan-siparis.goruntule']
           }
         ]
       }

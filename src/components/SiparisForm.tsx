@@ -217,6 +217,10 @@ const SiparisForm: React.FC<SiparisFormProps> = ({ initialData, tip, onSuccess, 
     const [uygulananKampanya, setUygulananKampanya] = useState<KampanyaDegerlendirmeSonucuDto | null>(null);
     const [isKampanyaLoading, setIsKampanyaLoading] = useState(false);
 
+    const [kampanyaKuponKodu, setKampanyaKuponKodu] = useState<string>('');
+    const [manuelAktifKampanyaIdleri, setManuelAktifKampanyaIdleri] = useState<number[]>([]);
+    const [uygulananKampanyalar, setUygulananKampanyalar] = useState<KampanyaDegerlendirmeSonucuDto[]>([]);
+
     const fetchKampanyaAnalizi = useCallback(async () => {
         if (isVerilen) return;
         const gecerliKalemler = kalemler
@@ -234,7 +238,9 @@ const SiparisForm: React.FC<SiparisFormProps> = ({ initialData, tip, onSuccess, 
             const res = await kampanyalarService.siparisKampanyaAnalizi({
                 cariId: formData.cariId ? Number(formData.cariId) : undefined,
                 tarih: formData.tarih || new Date().toISOString(),
-                kalemler: gecerliKalemler
+                kalemler: gecerliKalemler,
+                manuelAktifKampanyaIdleri: manuelAktifKampanyaIdleri.length > 0 ? manuelAktifKampanyaIdleri : undefined,
+                kuponKodu: kampanyaKuponKodu.trim() || undefined
             });
             setKampanyaAnalizSonucu(res);
         } catch (err) {
@@ -242,7 +248,7 @@ const SiparisForm: React.FC<SiparisFormProps> = ({ initialData, tip, onSuccess, 
         } finally {
             setIsKampanyaLoading(false);
         }
-    }, [isVerilen, kalemler, formData.cariId, formData.tarih]);
+    }, [isVerilen, kalemler, formData.cariId, formData.tarih, kampanyaKuponKodu, manuelAktifKampanyaIdleri]);
 
     useEffect(() => {
         if (isVerilen) return;
@@ -320,6 +326,10 @@ const SiparisForm: React.FC<SiparisFormProps> = ({ initialData, tip, onSuccess, 
                 kdvDurum: kdvDurumMetni
             }));
         } else if (kampanya.aksiyonTipi === 3 && kampanya.hediyeUrunVeHizmetKartiId) {
+            if (kampanya.hediyeKargoSorumlusu === 2) {
+                toast.success(t('kampanya_uretici_hediye_uygulandi', '{{adi}} promosyonu kaydedildi (Hediye üretici tarafından doğrudan kargolanır, bayi stokundan düşmez).', { adi: kampanya.kampanyaAdi }));
+                return;
+            }
             const defaultDepo = depolar.length > 0 ? (depolar[0] as any).id : '';
             const defaultKargo = kargoFirmalari.length > 0 ? (kargoFirmalari[0] as any).id : '';
             const hediyeKalem = {
@@ -355,7 +365,83 @@ const SiparisForm: React.FC<SiparisFormProps> = ({ initialData, tip, onSuccess, 
             };
             setKalemler((prev: any[]) => [...prev.filter((r: any) => r.urunVeHizmetKartiId), hediyeKalem]);
             toast.success(t('{{adi}} kampanyası hediye ürünü sepete eklendi.', { adi: kampanya.kampanyaAdi }));
+        } else if (kampanya.aksiyonTipi === 5 && kampanya.kazanilanIndirimTutari > 0) {
+            const kampanyaIndirimTutari = kampanya.kazanilanIndirimTutari;
+            const isKdvDahil = !!kampanya.kdvDahilMi || Boolean(kampanya.secilenHediyeUrunKartiId);
+            setKalemler((prev: any[]) => {
+                const newKalemler = [...prev];
+                const brutAraToplam = newKalemler.reduce((acc, row) => acc + ((row.miktar || 0) * (row.kdvHaricFiyat || 0) * (row.birimCarpan || 1)), 0);
+                const brutKdvDahilToplam = newKalemler.reduce((acc, row) => {
+                    const satirBrut = ((row.miktar || 0) * (row.kdvHaricFiyat || 0) * (row.birimCarpan || 1));
+                    const kdvOran = Number(row.kdvOrani) || 0;
+                    return acc + (satirBrut * (1 + kdvOran / 100));
+                }, 0);
+                if (brutAraToplam > 0) {
+                    newKalemler.forEach(k => {
+                        const satirBrut = ((k.miktar || 0) * (k.kdvHaricFiyat || 0) * (k.birimCarpan || 1));
+                        const kdvOran = Number(k.kdvOrani) || 0;
+                        const satirKdvHaricIskonto = isKdvDahil
+                            ? (brutKdvDahilToplam > 0 ? parseFloat((kampanyaIndirimTutari * (satirBrut / brutKdvDahilToplam)).toFixed(2)) : 0)
+                            : parseFloat((kampanyaIndirimTutari * (satirBrut / brutAraToplam)).toFixed(2));
+                        k.iskonto1Tutar = satirKdvHaricIskonto;
+                        k.iskonto1Oran = satirBrut > 0 ? parseFloat(((k.iskonto1Tutar / satirBrut) * 100).toFixed(3)) : 0;
+                        const brutSonrasi = satirBrut - k.iskonto1Tutar;
+                        const isk2Tutar = k.iskonto2Oran > 0 ? brutSonrasi * (k.iskonto2Oran / 100) : (k.iskonto2Tutar || 0);
+                        k.kdvHaricTutar = brutSonrasi - isk2Tutar;
+                        k.kdvDahilTutar = k.kdvHaricTutar * (1 + kdvOran / 100);
+                        k.brutTutar = satirBrut;
+                    });
+                    const toplamKdvHaricIskonto = newKalemler.reduce((acc, row) => acc + (row.iskonto1Tutar || 0), 0);
+                    setEditIsk1Tutar(parseFloat(toplamKdvHaricIskonto.toFixed(2)).toString());
+                    setEditIsk1Oran(parseFloat(((toplamKdvHaricIskonto / brutAraToplam) * 100).toFixed(3)).toString());
+                }
+                return newKalemler;
+            });
+            toast.success(t('kampanya_kosullu_uygulandi', '{{adi}} kampanyası ({{tutar}} ₺) siparişe uygulandı.', { adi: kampanya.kampanyaAdi, tutar: kampanyaIndirimTutari }));
+        } else if (kampanya.aksiyonTipi === 4 || kampanya.aksiyonTipi === 6) {
+            toast.success(t('kampanya_hakedis_uygulandi', '{{adi}} kampanyası (Bayi Hakedişi: {{tutar}} ₺ KDV Hariç) siparişe bağlandı.', {
+                adi: kampanya.kampanyaAdi,
+                tutar: Number(kampanya.kazanilanFirmaHakEdisKdvHaric || 0).toLocaleString('tr-TR', { minimumFractionDigits: 2 })
+            }));
         }
+        setUygulananKampanyalar((prev) => [...prev.filter((x) => x.kampanyaId !== kampanya.kampanyaId), kampanya]);
+    };
+
+    const handleCokluKampanyaUygula = (kampanyalar: KampanyaDegerlendirmeSonucuDto[]) => {
+        setUygulananKampanyalar(kampanyalar);
+        if (kampanyalar.length > 0) {
+            setUygulananKampanya(kampanyalar[0]);
+        }
+        const toplamIndirim = kampanyalar.reduce((acc, k) => acc + Number(k.kazanilanIndirimTutari || 0), 0);
+        if (toplamIndirim > 0) {
+            setKalemler((prev: any[]) => {
+                const newKalemler = [...prev];
+                const brutAraToplam = newKalemler.reduce((acc, row) => acc + ((row.miktar || 0) * (row.kdvHaricFiyat || 0) * (row.birimCarpan || 1)), 0);
+                const brutKdvDahilToplam = newKalemler.reduce((acc, row) => {
+                    const satirBrut = ((row.miktar || 0) * (row.kdvHaricFiyat || 0) * (row.birimCarpan || 1));
+                    const kdvOran = Number(row.kdvOrani) || 0;
+                    return acc + (satirBrut * (1 + kdvOran / 100));
+                }, 0);
+                if (brutAraToplam > 0 && brutKdvDahilToplam > 0) {
+                    newKalemler.forEach((k) => {
+                        const satirBrut = ((k.miktar || 0) * (k.kdvHaricFiyat || 0) * (k.birimCarpan || 1));
+                        const kdvOran = Number(k.kdvOrani) || 0;
+                        k.iskonto1Tutar = parseFloat((toplamIndirim * (satirBrut / brutKdvDahilToplam)).toFixed(2));
+                        k.iskonto1Oran = satirBrut > 0 ? parseFloat(((k.iskonto1Tutar / satirBrut) * 100).toFixed(3)) : 0;
+                        const brutSonrasi = satirBrut - k.iskonto1Tutar;
+                        const isk2Tutar = k.iskonto2Oran > 0 ? brutSonrasi * (k.iskonto2Oran / 100) : (k.iskonto2Tutar || 0);
+                        k.kdvHaricTutar = brutSonrasi - isk2Tutar;
+                        k.kdvDahilTutar = k.kdvHaricTutar * (1 + kdvOran / 100);
+                        k.brutTutar = satirBrut;
+                    });
+                    const toplamKdvHaricIskonto = newKalemler.reduce((acc, row) => acc + (row.iskonto1Tutar || 0), 0);
+                    setEditIsk1Tutar(parseFloat(toplamKdvHaricIskonto.toFixed(2)).toString());
+                    setEditIsk1Oran(parseFloat(((toplamKdvHaricIskonto / brutAraToplam) * 100).toFixed(3)).toString());
+                }
+                return newKalemler;
+            });
+        }
+        toast.success(t('sicak_satis.multi_campaign_applied_toast', '{{adet}} uyumlu kampanya birlikte uygulandı.', { adet: kampanyalar.length }));
     };
 
     const handleKampanyaKaldir = (kampanyaToRevert?: KampanyaDegerlendirmeSonucuDto) => {
@@ -2269,8 +2355,21 @@ const SiparisForm: React.FC<SiparisFormProps> = ({ initialData, tip, onSuccess, 
                 analizSonucu={kampanyaAnalizSonucu}
                 isLoading={isKampanyaLoading}
                 onKampanyaUygula={handleKampanyaUygula}
+                onCokluKampanyaUygula={handleCokluKampanyaUygula}
                 uygulananKampanya={uygulananKampanya}
-                onKampanyaKaldir={handleKampanyaKaldir}
+                uygulananKampanyaIdleri={uygulananKampanyalar.map((x) => x.kampanyaId)}
+                onKampanyaKaldir={(k) => {
+                    setUygulananKampanyalar((prev) => prev.filter((x) => x.kampanyaId !== k.kampanyaId));
+                    handleKampanyaKaldir();
+                }}
+                kuponKodu={kampanyaKuponKodu}
+                onKuponKoduChange={setKampanyaKuponKodu}
+                manuelAktifKampanyaIdleri={manuelAktifKampanyaIdleri}
+                onManuelAktivasyonToggle={(kId, active) => {
+                    setManuelAktifKampanyaIdleri((prev) =>
+                        active ? Array.from(new Set([...prev, kId])) : prev.filter((id) => id !== kId)
+                    );
+                }}
             />
 
             {siparisActionMenu.renderAddressModals()}

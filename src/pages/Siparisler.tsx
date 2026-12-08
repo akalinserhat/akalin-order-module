@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ShoppingCart, Truck, Edit2, Trash2, FileText, RotateCcw, Calendar, Archive } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
-import { ActionMenu, BaseListPage } from '@akalin/ui';
+import { ActionMenu, BaseListPage, TutarView } from '@akalin/ui';
 import { satisBelgeleriService } from '../services/SatisBelgeleriService';
 
 const Siparisler: React.FC = () => {
@@ -325,12 +325,11 @@ const Siparisler: React.FC = () => {
             sortable: true,
             render: (item: any) => (
                 <div className="text-right">
-                    <div className="font-bold text-15 text-primary">
-                        ₺{(item.genelToplam || 0).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </div>
-                    <div className="text-11 text-secondary mt-2">
-                        {item.paraBirimi || 'TRY'}
-                    </div>
+                    <TutarView
+                        value={item.genelToplam || 0}
+                        paraBirimi={item.paraBirimi || 'TRY'}
+                        className="font-bold text-15 text-primary justify-end"
+                    />
                 </div>
             )
         },
